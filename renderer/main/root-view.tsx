@@ -1,7 +1,9 @@
 import { Outlet } from "@tanstack/react-router";
 import * as React from "react";
 import { SplitView, Status } from "@glaze/core/components";
-import { useTheme, useConnection, useEnvironment } from "@glaze/core/hooks";
+import { useConnection, useEnvironment, useTheme } from "@glaze/core/hooks";
+
+import { BoardSidebar } from "../components/board-sidebar";
 
 export function RootView() {
   useTheme();
@@ -13,7 +15,6 @@ export function RootView() {
   // Cleanup IPC connection on unmount
   React.useEffect(() => {
     return () => {
-      console.log("[RootView] cleanup - disconnecting IPC client");
       window.glazeAPI?.glaze?.ipc?.disconnect();
     };
   }, []);
@@ -22,7 +23,12 @@ export function RootView() {
     <div className="h-full relative [&:not(:has([data-toolbar]))_.drag-region]:z-50">
       {/* Draggable top bar - fallback for when no toolbar is present */}
       <div className="drag-region fixed top-0 left-0 right-0 h-13" />
-      <SplitView className="h-full">
+      <SplitView
+        className="h-full"
+        storageKey="taskflow"
+        sidebar={<BoardSidebar />}
+        sidebarSize={{ default: 230, min: 190, max: 320 }}
+      >
         <Outlet />
       </SplitView>
 

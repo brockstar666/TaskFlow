@@ -8,6 +8,8 @@ import * as path from "path";
 import { fileURLToPath } from "url";
 
 import { appHandlers } from "./app.js";
+import { attachmentHandlers } from "./attachments.js";
+import { workspaceHandlers } from "./workspace.js";
 import { getSettingsWindow, openSettingsWindow } from "../windows/settings-window.js";
 
 import { ipcMain, logger } from "@glaze/core/backend";
@@ -38,12 +40,39 @@ export function registerHandlers(): void {
     getSettingsWindow()?.close();
   });
 
-  logger.info("handlers", "✓ IPC handlers registered");
+  // Boards, columns, tasks and comments - the whole document is loaded and saved at once.
+  ipcMain.handle("workspace:load", async (_event) => {
+    return await workspaceHandlers.load();
+  });
 
-  // TODO: Add more handlers here using ipcMain.handle()
-  // Example:
-  // ipcMain.handle('file:read', async (event, path) => {
-  //   const fs = await import('fs/promises');
-  //   return await fs.readFile(path, 'utf-8');
-  // });
+  ipcMain.handle("workspace:save", async (_event, payload: unknown) => {
+    return await workspaceHandlers.save(payload);
+  });
+
+  // Attachments live on disk under <userData>/attachments/<taskId>/
+  ipcMain.handle("attachments:pick", async (_event, payload: unknown) => {
+    return await attachmentHandlers.pick(payload);
+  });
+
+  ipcMain.handle("attachments:import", async (_event, payload: unknown) => {
+    return await attachmentHandlers.import(payload);
+  });
+
+  ipcMain.handle("attachments:remove", async (_event, payload: unknown) => {
+    await attachmentHandlers.remove(payload);
+  });
+
+  ipcMain.handle("attachments:clearTask", async (_event, payload: unknown) => {
+    await attachmentHandlers.clearTask(payload);
+  });
+
+  ipcMain.handle("attachments:open", async (_event, payload: unknown) => {
+    await attachmentHandlers.open(payload);
+  });
+
+  ipcMain.handle("attachments:reveal", async (_event, payload: unknown) => {
+    await attachmentHandlers.reveal(payload);
+  });
+
+  logger.info("handlers", "IPC handlers registered");
 }

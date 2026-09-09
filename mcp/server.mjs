@@ -55,11 +55,12 @@ function readWorkspace() {
 }
 
 function writeWorkspace(workspace) {
-  writeJsonFile(dataDir, FILE_NAME, {
-    version: 1,
-    labels: workspace.labels,
-    boards: workspace.boards,
-  });
+  const next = { version: 1, labels: workspace.labels };
+  // Smart lists are the app's own; pass them through untouched, and leave the key
+  // absent when it has never been written so the app can still seed its examples.
+  if (workspace.smartLists !== undefined) next.smartLists = workspace.smartLists;
+  next.boards = workspace.boards;
+  writeJsonFile(dataDir, FILE_NAME, next);
 }
 
 let queue = Promise.resolve();
@@ -177,15 +178,19 @@ function resolveLabelIds(workspace, refs) {
 }
 
 function cardSummary(workspace, board, column, task) {
+  const parent = parentOf(column, task);
   return {
     id: task.id,
     title: task.title,
     board: board.name,
     column: column.name,
+    parent: parent === undefined ? null : parent.title,
+    subtaskCount: childrenOf(column, task.id).length,
     priority: task.priority ?? "none",
     dueDate: task.dueDate ?? null,
     labels: labelNamesFor(workspace, task),
     completed: Boolean(task.completed),
+    completedAt: task.completedAt ?? null,
     archived: task.archivedAt != null,
     commentCount: (task.comments ?? []).length,
     attachmentCount: (task.attachments ?? []).length,
@@ -195,6 +200,13 @@ function cardSummary(workspace, board, column, task) {
 function cardDetail(workspace, board, column, task) {
   return {
     ...cardSummary(workspace, board, column, task),
+    parentId: task.parentId ?? null,
+    subtasks: childrenOf(column, task.id).map((subtask) => ({
+      id: subtask.id,
+      title: subtask.title,
+      completed: Boolean(subtask.completed),
+      archived: subtask.archivedAt != null,
+    })),
     description: task.description ?? "",
     createdAt: task.createdAt ?? null,
     updatedAt: task.updatedAt ?? null,
@@ -297,6 +309,29 @@ function insert(column, task, position) {
   else column.tasks.push(task);
 }
 
+/**
+ * Subtasks are ordinary cards marked with `parentId`. They sit in the same column
+ * as their parent, directly after it, and nesting is only one level deep.
+ */
+function childrenOf(column, parentId) {
+  return (column.tasks ?? []).filter((task) => task.parentId === parentId);
+}
+
+function parentOf(column, task) {
+  if (task.parentId == null) return undefined;
+  return (column.tasks ?? []).find((candidate) => candidate.id === task.parentId);
+}
+
+/** Where a subtask belongs: directly after its parent's existing subtasks. */
+function subtaskInsertIndex(tasks, parentId) {
+  const parentIndex = tasks.findIndex((task) => task.id === parentId);
+  if (parentIndex === -1) return tasks.length;
+
+  let index = parentIndex + 1;
+  while (index < tasks.length && tasks[index].parentId === parentId) index += 1;
+  return index;
+}
+
 const server = new McpServer({ name: "taskflow", version: "1.0.0" });
 
 server.registerTool(
@@ -333,10 +368,14 @@ server.registerTool(
       label: z.string().optional().describe("Only cards carrying this label"),
       include_archived: z.boolean().optional(),
       include_completed: z.boolean().optional(),
+      include_subtasks: z
+        .boolean()
+        .optional()
+        .describe("Defaults to true; subtasks are listed right after their parent"),
       limit: z.number().int().positive().optional(),
     },
   },
-  async ({ board, column, label, include_archived, include_completed, limit }) =>
+  async ({ board, column, label, include_archived, include_completed, include_subtasks, limit }) =>
     query((workspace) => {
       const target = requireBoard(workspace, board);
       const columns =
@@ -350,6 +389,7 @@ server.registerTool(
           if (cards.length >= cap) break;
           if (task.archivedAt != null && include_archived !== true) continue;
           if (task.completed && include_completed === false) continue;
+          if (task.parentId != null && include_subtasks === false) continue;
           if (labelId !== undefined && !(task.labelIds ?? []).includes(labelId)) continue;
           cards.push(cardSummary(workspace, target, current, task));
         }
@@ -773,36 +813,61 @@ server.registerTool(
   {
     title: "Add card",
     description:
-      "Add a card to a board column. Labels must already exist; create them with create_label first.",
+      "Add a card to a board column, or a subtask of an existing card with parent_id. Labels must already exist; create them with create_label first.",
     inputSchema: {
-      board: z.string().describe("Board name or id"),
+      board: z.string().optional().describe("Board name or id; not needed with parent_id"),
       column: z.string().optional().describe("Defaults to the board's first column"),
+      parent_id: z
+        .string()
+        .optional()
+        .describe("Add this as a subtask of that card, in the parent's column"),
       title: z.string().min(1),
       description: z.string().optional().describe("Markdown"),
       priority: z.enum(PRIORITIES).optional(),
       due_date: z.string().regex(DATE_ONLY).optional().describe("yyyy-MM-dd"),
       labels: z.array(z.string()).optional().describe("Label names or ids"),
-      position: z.enum(["top", "bottom"]).optional(),
+      position: z.enum(["top", "bottom"]).optional().describe("Ignored for subtasks"),
     },
   },
-  async ({ board, column, title, description, priority, due_date, labels, position }) =>
+  async ({ board, column, parent_id, title, description, priority, due_date, labels, position }) =>
     mutate((workspace) => {
-      const target = requireBoard(workspace, board);
-      const columns = target.columns ?? [];
-      if (columns.length === 0) throw new ToolError(`Board "${target.name}" has no columns yet.`);
+      let parent;
+      let targetBoard;
+      let targetColumn;
 
-      const targetColumn = column === undefined ? columns[0] : requireColumn(target, column);
+      if (parent_id !== undefined) {
+        parent = locateCard(workspace, parent_id);
+        if (parent.task.parentId != null) {
+          throw new ToolError(
+            `"${parent.task.title}" is itself a subtask, and nesting is only one level deep.`,
+          );
+        }
+        targetBoard = parent.board;
+        targetColumn = parent.column;
+      } else {
+        if (board === undefined) {
+          throw new ToolError("Pass a board, or a parent_id to add a subtask to a card.");
+        }
+        targetBoard = requireBoard(workspace, board);
+        const columns = targetBoard.columns ?? [];
+        if (columns.length === 0) {
+          throw new ToolError(`Board "${targetBoard.name}" has no columns yet.`);
+        }
+        targetColumn = column === undefined ? columns[0] : requireColumn(targetBoard, column);
+      }
+
       const labelIds = resolveLabelIds(workspace, labels ?? []);
-
       const timestamp = nowIso();
       const task = {
         id: randomUUID(),
+        parentId: parent === undefined ? null : parent.task.id,
         title: title.trim(),
         description: description ?? "",
         priority: priority ?? "none",
         dueDate: due_date ?? null,
         labelIds,
         completed: false,
+        completedAt: null,
         archivedAt: null,
         comments: [],
         attachments: [],
@@ -810,8 +875,18 @@ server.registerTool(
         updatedAt: timestamp,
       };
 
+      if (parent !== undefined) {
+        targetColumn.tasks ??= [];
+        targetColumn.tasks.splice(subtaskInsertIndex(targetColumn.tasks, parent.task.id), 0, task);
+        return text(
+          `Added subtask "${task.title}" under "${parent.task.title}" in ${targetBoard.name} / ${targetColumn.name} (id ${task.id})`,
+        );
+      }
+
       insert(targetColumn, task, position);
-      return text(`Added "${task.title}" to ${target.name} / ${targetColumn.name} (id ${task.id})`);
+      return text(
+        `Added "${task.title}" to ${targetBoard.name} / ${targetColumn.name} (id ${task.id})`,
+      );
     }),
 );
 
@@ -834,7 +909,7 @@ server.registerTool(
   },
   async ({ card_id, title, description, priority, due_date, completed, archived, labels }) =>
     mutate((workspace) => {
-      const { task } = locateCard(workspace, card_id);
+      const { column, task } = locateCard(workspace, card_id);
       const changed = [];
 
       if (title !== undefined) {
@@ -855,10 +930,20 @@ server.registerTool(
       }
       if (completed !== undefined) {
         task.completed = completed;
+        // Stamp when it was ticked. `updatedAt` moves on every edit, so it can
+        // never answer "what did I finish on Tuesday?"; this can. Cleared on
+        // un-completion so a stale timestamp can't outlive the completion.
+        task.completedAt = completed ? nowIso() : null;
         changed.push(completed ? "marked done" : "marked not done");
       }
       if (archived !== undefined) {
-        task.archivedAt = archived ? (task.archivedAt ?? nowIso()) : null;
+        // Subtasks follow their parent, so none is left visible without one.
+        const timestamp = nowIso();
+        task.archivedAt = archived ? (task.archivedAt ?? timestamp) : null;
+        for (const subtask of childrenOf(column, task.id)) {
+          subtask.archivedAt = archived ? (subtask.archivedAt ?? timestamp) : null;
+          subtask.updatedAt = timestamp;
+        }
         changed.push(archived ? "archived" : "restored");
       }
       if (labels !== undefined) {
@@ -879,7 +964,8 @@ server.registerTool(
   "move_card",
   {
     title: "Move card",
-    description: "Move a card to another column, optionally on a different board.",
+    description:
+      "Move a card to another column, optionally on a different board. A card's subtasks travel with it, and moving a subtask promotes it to a top-level card.",
     inputSchema: {
       card_id: z.string(),
       column: z.string().describe("Destination column name or id"),
@@ -892,19 +978,108 @@ server.registerTool(
       const found = locateCard(workspace, card_id);
       const destinationBoard = board === undefined ? found.board : requireBoard(workspace, board);
       const destinationColumn = requireColumn(destinationBoard, column);
+      const wasSubtask = found.task.parentId != null;
 
-      if (destinationColumn === found.column && position === undefined) {
+      if (destinationColumn === found.column && position === undefined && !wasSubtask) {
         return text(
           `"${found.task.title}" is already in ${destinationBoard.name} / ${destinationColumn.name}`,
         );
       }
 
-      found.column.tasks.splice(found.index, 1);
-      insert(destinationColumn, found.task, position);
+      const group = [found.task, ...childrenOf(found.column, found.task.id)];
+      const moving = new Set(group.map((task) => task.id));
+      found.column.tasks = (found.column.tasks ?? []).filter((task) => !moving.has(task.id));
+
+      found.task.parentId = null;
       found.task.updatedAt = nowIso();
 
+      destinationColumn.tasks ??= [];
+      if (position === "top") destinationColumn.tasks.unshift(...group);
+      else destinationColumn.tasks.push(...group);
+
+      const carried =
+        group.length > 1 ? ` with ${group.length - 1} subtask${group.length === 2 ? "" : "s"}` : "";
+      const promoted = wasSubtask ? ", promoted to a top-level card" : "";
       return text(
-        `Moved "${found.task.title}" to ${destinationBoard.name} / ${destinationColumn.name}`,
+        `Moved "${found.task.title}" to ${destinationBoard.name} / ${destinationColumn.name}${carried}${promoted}`,
+      );
+    }),
+);
+
+server.registerTool(
+  "make_subtask",
+  {
+    title: "Make subtask",
+    description:
+      "Turn a card into a subtask of another card. It keeps its description, labels, comments and attachments, and moves to the parent's column. Nesting is one level deep.",
+    inputSchema: {
+      card_id: z.string(),
+      parent_id: z.string().describe("The card that should own it"),
+    },
+  },
+  async ({ card_id, parent_id }) =>
+    mutate((workspace) => {
+      const found = locateCard(workspace, card_id);
+      const parent = locateCard(workspace, parent_id);
+
+      if (found.task.id === parent.task.id) {
+        throw new ToolError("A card cannot be its own subtask.");
+      }
+      if (parent.task.parentId != null) {
+        throw new ToolError(
+          `"${parent.task.title}" is itself a subtask, and nesting is only one level deep.`,
+        );
+      }
+      if (childrenOf(found.column, found.task.id).length > 0) {
+        throw new ToolError(
+          `"${found.task.title}" has subtasks of its own, so it cannot become one. Promote or move those first.`,
+        );
+      }
+      if (found.task.parentId === parent.task.id) {
+        return text(`"${found.task.title}" is already a subtask of "${parent.task.title}"`);
+      }
+
+      found.column.tasks = (found.column.tasks ?? []).filter((task) => task.id !== found.task.id);
+      found.task.parentId = parent.task.id;
+      found.task.updatedAt = nowIso();
+
+      parent.column.tasks ??= [];
+      parent.column.tasks.splice(
+        subtaskInsertIndex(parent.column.tasks, parent.task.id),
+        0,
+        found.task,
+      );
+
+      return text(
+        `"${found.task.title}" is now a subtask of "${parent.task.title}" in ${parent.board.name} / ${parent.column.name}`,
+      );
+    }),
+);
+
+server.registerTool(
+  "promote_card",
+  {
+    title: "Promote subtask",
+    description:
+      "Turn a subtask back into a top-level card, placed just after its former parent's group.",
+    inputSchema: { card_id: z.string() },
+  },
+  async ({ card_id }) =>
+    mutate((workspace) => {
+      const found = locateCard(workspace, card_id);
+      if (found.task.parentId == null) {
+        return text(`"${found.task.title}" is already a top-level card`);
+      }
+
+      const parentId = found.task.parentId;
+      const remaining = (found.column.tasks ?? []).filter((task) => task.id !== found.task.id);
+      found.task.parentId = null;
+      found.task.updatedAt = nowIso();
+      remaining.splice(subtaskInsertIndex(remaining, parentId), 0, found.task);
+      found.column.tasks = remaining;
+
+      return text(
+        `Promoted "${found.task.title}" to a top-level card in ${found.board.name} / ${found.column.name}`,
       );
     }),
 );

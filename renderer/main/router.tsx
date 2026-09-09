@@ -4,10 +4,13 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { HomeView } from "./home-view";
-import { RootView } from "./root-view";
 import { QueryClient } from "@tanstack/react-query";
 import { ErrorBoundaryView } from "@glaze/core/components";
+
+import { BoardIndexView } from "./board-index-view";
+import { BoardView } from "./board-view";
+import { FilterRouteView, SmartListRouteView } from "./card-list-view";
+import { RootView } from "./root-view";
 
 const rootRoute = createRootRouteWithContext<{
   queryClient: QueryClient;
@@ -24,16 +27,58 @@ const rootRoute = createRootRouteWithContext<{
   },
 });
 
-const homeRoute = createRoute({
+const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: HomeView,
+  component: BoardIndexView,
   staticData: {
-    title: "Home",
+    title: "Boards",
   },
 });
 
-const routeTree = rootRoute.addChildren([homeRoute]);
+/** The open card is URL state so it survives navigation and reloads. */
+export interface BoardSearch {
+  task?: string;
+}
+
+const boardRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/boards/$boardId",
+  component: BoardView,
+  validateSearch: (search: Record<string, unknown>): BoardSearch => ({
+    task: typeof search.task === "string" && search.task.length > 0 ? search.task : undefined,
+  }),
+  staticData: {
+    title: "Board",
+  },
+});
+
+/** Fixed filters (`all`, `late`, `today`, `scheduled`) and saved smart lists. */
+const filterRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/filters/$filterId",
+  component: FilterRouteView,
+  validateSearch: (search: Record<string, unknown>): BoardSearch => ({
+    task: typeof search.task === "string" && search.task.length > 0 ? search.task : undefined,
+  }),
+  staticData: {
+    title: "Filter",
+  },
+});
+
+const smartListRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/lists/$listId",
+  component: SmartListRouteView,
+  validateSearch: (search: Record<string, unknown>): BoardSearch => ({
+    task: typeof search.task === "string" && search.task.length > 0 ? search.task : undefined,
+  }),
+  staticData: {
+    title: "Smart List",
+  },
+});
+
+const routeTree = rootRoute.addChildren([indexRoute, boardRoute, filterRoute, smartListRoute]);
 
 const queryClient = new QueryClient();
 
