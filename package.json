@@ -34,6 +34,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",
+    "@modelcontextprotocol/sdk": "^1.30.0",
     "@rolldown/plugin-babel": "^0.2.1",
     "@tailwindcss/vite": "^4.2.2",
     "@types/node": "^24.3.1",
@@ -51,7 +52,8 @@
     "tailwindcss": "^4.2.2",
     "tsx": "^4.20.5",
     "typescript": "^5.5.3",
-    "vite": "^8.0.2"
+    "vite": "^8.0.2",
+    "zod": "^3.25.76"
   },
   "engines": {
     "node": ">=24"
@@ -61,11 +63,12 @@
     "appId": "taskflow-local-t1g6bbwy",
     "variant": "local",
     "capabilities": {},
-    "sdkVersion": "0.14.1.0",
+    "sdkVersion": "0.14.2.0",
     "createdAt": "2026-08-31T15:52:53.242Z",
     "lastMigration": "sdk-projection-paths",
     "host": {
-      "minVersion": "0.14.1.0"
-    }
+      "minVersion": "0.14.2.0"
+    },
+    "updatedAt": 1788962997901
   }
 }
