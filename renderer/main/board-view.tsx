@@ -22,6 +22,7 @@ import { NamePromptDialog } from "../components/name-prompt-dialog";
 import { ParentPickerDialog } from "../components/parent-picker-dialog";
 import { TaskDetailDialog } from "../components/task-detail-dialog";
 import { BoardFilterMenu } from "../components/board-filter-menu";
+import { setCollapsed, useCollapsedParents } from "../lib/collapsed-subtasks";
 import type { TaskDragState } from "../lib/drag";
 import { emptyCriteria, isCriteriaActive, matchesCriteria } from "../lib/filters";
 import { errorMessage } from "../lib/ipc";
@@ -38,6 +39,7 @@ import {
   matchesQuery,
   removeBoard,
   resolveLabels,
+  subtasksOfBoard,
   visibleTaskGroups,
 } from "../lib/workspace-ops";
 
@@ -57,6 +59,7 @@ export function BoardView() {
   const navigate = useNavigate();
   const { data: workspace, isPending, error } = useWorkspace();
   const write = useWorkspaceWriter();
+  const collapsedParents = useCollapsedParents();
 
   const [query, setQuery] = React.useState("");
   const [filter, setFilter] = React.useState<FilterCriteria>(emptyCriteria);
@@ -79,7 +82,7 @@ export function BoardView() {
     ? {
         taskId: dragged.task.id,
         parentId: dragged.task.parentId,
-        hasSubtasks: dragged.column.tasks.some((task) => task.parentId === dragged.task.id),
+        hasSubtasks: board !== undefined && subtasksOfBoard(board, dragged.task.id).length > 0,
       }
     : null;
 
@@ -156,6 +159,15 @@ export function BoardView() {
     0,
   );
   const archivedCount = collectArchivedTasks(board).length;
+  const parentIds = new Set(
+    board.columns.flatMap((column) =>
+      column.tasks.flatMap((task) =>
+        task.parentId !== null && task.archivedAt === null ? [task.parentId] : [],
+      ),
+    ),
+  );
+  const anyExpanded = [...parentIds].some((id) => !collapsedParents.has(id));
+  const anyCollapsed = [...parentIds].some((id) => collapsedParents.has(id));
   // Labels are shared by every board, so they live on the workspace.
   const labels = workspace?.labels ?? [];
 
@@ -185,6 +197,21 @@ export function BoardView() {
                 </DropdownMenuItem>
                 <DropdownMenuItem icon="tag" onSelect={() => setManageLabelsOpen(true)}>
                   Manage Labels…
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  icon="chevron.right"
+                  disabled={!anyExpanded}
+                  onSelect={() => setCollapsed(parentIds, true)}
+                >
+                  Collapse All Subtasks
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  icon="chevron.down"
+                  disabled={!anyCollapsed}
+                  onSelect={() => setCollapsed(parentIds, false)}
+                >
+                  Expand All Subtasks
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem icon="archivebox" onSelect={() => setArchiveOpen(true)}>
@@ -219,7 +246,7 @@ export function BoardView() {
                 column={column}
                 columns={board.columns}
                 labels={labels}
-                visibleGroups={visibleTaskGroups(column, (task) => {
+                visibleGroups={visibleTaskGroups(board, column, (task) => {
                   const resolved = resolveLabels(labels, task.labelIds);
                   return (
                     matchesQuery(task, query, resolved) && matchesCriteria(task, filter, resolved)

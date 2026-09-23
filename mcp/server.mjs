@@ -178,14 +178,14 @@ function resolveLabelIds(workspace, refs) {
 }
 
 function cardSummary(workspace, board, column, task) {
-  const parent = parentOf(column, task);
+  const parent = parentOfBoard(board, task);
   return {
     id: task.id,
     title: task.title,
     board: board.name,
     column: column.name,
     parent: parent === undefined ? null : parent.title,
-    subtaskCount: childrenOf(column, task.id).length,
+    subtaskCount: childrenOfBoard(board, task.id).length,
     priority: task.priority ?? "none",
     dueDate: task.dueDate ?? null,
     labels: labelNamesFor(workspace, task),
@@ -201,9 +201,11 @@ function cardDetail(workspace, board, column, task) {
   return {
     ...cardSummary(workspace, board, column, task),
     parentId: task.parentId ?? null,
-    subtasks: childrenOf(column, task.id).map((subtask) => ({
+    subtasks: childrenOfBoard(board, task.id).map((subtask) => ({
       id: subtask.id,
       title: subtask.title,
+      // Subtasks may sit in columns of their own, so each one says where it is.
+      column: findCardOnBoard(board, subtask.id)?.column.name ?? column.name,
       completed: Boolean(subtask.completed),
       archived: subtask.archivedAt != null,
     })),
@@ -310,26 +312,87 @@ function insert(column, task, position) {
 }
 
 /**
- * Subtasks are ordinary cards marked with `parentId`. They sit in the same column
- * as their parent, directly after it, and nesting is only one level deep.
+ * Subtasks are ordinary cards marked with `parentId`. They may sit in any column of
+ * their parent's board — one card can have subtasks spread across several — and
+ * nesting is only one level deep. The parent follows them: it is kept in the
+ * furthest-along column that still holds an open subtask.
  */
 function childrenOf(column, parentId) {
   return (column.tasks ?? []).filter((task) => task.parentId === parentId);
 }
 
-function parentOf(column, task) {
-  if (task.parentId == null) return undefined;
-  return (column.tasks ?? []).find((candidate) => candidate.id === task.parentId);
+function childrenOfBoard(board, parentId) {
+  return (board.columns ?? []).flatMap((column) =>
+    (column.tasks ?? []).filter((task) => task.parentId === parentId),
+  );
 }
 
-/** Where a subtask belongs: directly after its parent's existing subtasks. */
-function subtaskInsertIndex(tasks, parentId) {
-  const parentIndex = tasks.findIndex((task) => task.id === parentId);
-  if (parentIndex === -1) return tasks.length;
+function findCardOnBoard(board, cardId) {
+  for (const column of board.columns ?? []) {
+    const task = (column.tasks ?? []).find((candidate) => candidate.id === cardId);
+    if (task) return { column, task };
+  }
+  return undefined;
+}
 
-  let index = parentIndex + 1;
-  while (index < tasks.length && tasks[index].parentId === parentId) index += 1;
-  return index;
+function parentOfBoard(board, task) {
+  if (task.parentId == null) return undefined;
+  return findCardOnBoard(board, task.parentId)?.task;
+}
+
+/**
+ * Where a subtask belongs in a column: after the block its siblings already form,
+ * whether that block is led by the parent or stands on its own.
+ */
+function subtaskInsertIndex(tasks, parentId) {
+  let index = tasks.findIndex((task) => task.id === parentId);
+  if (index === -1) {
+    const firstSibling = tasks.findIndex((task) => task.parentId === parentId);
+    if (firstSibling === -1) return tasks.length;
+    index = firstSibling - 1;
+  }
+
+  let next = index + 1;
+  while (next < tasks.length && tasks[next].parentId === parentId) next += 1;
+  return next;
+}
+
+/**
+ * Move a parent to the column its subtasks put it in: the rightmost column holding
+ * an open subtask, or the rightmost one they reach once they are all complete.
+ * Mutates the board, like every other write in this server.
+ */
+function syncParentColumn(board, parentId) {
+  const columns = board.columns ?? [];
+  const parentIndex = columns.findIndex((column) =>
+    (column.tasks ?? []).some((task) => task.id === parentId),
+  );
+  if (parentIndex === -1) return;
+
+  const parent = (columns[parentIndex].tasks ?? []).find((task) => task.id === parentId);
+  if (!parent || parent.parentId != null || parent.archivedAt != null) return;
+
+  let openTarget = -1;
+  let anyTarget = -1;
+  columns.forEach((column, index) => {
+    for (const task of column.tasks ?? []) {
+      if (task.parentId !== parentId || task.archivedAt != null) continue;
+      anyTarget = index;
+      if (!task.completed) openTarget = index;
+    }
+  });
+
+  const targetIndex = openTarget !== -1 ? openTarget : anyTarget;
+  if (targetIndex === -1 || targetIndex === parentIndex) return;
+
+  columns[parentIndex].tasks = (columns[parentIndex].tasks ?? []).filter(
+    (task) => task.id !== parentId,
+  );
+
+  const target = columns[targetIndex];
+  target.tasks ??= [];
+  const firstSibling = target.tasks.findIndex((task) => task.parentId === parentId);
+  target.tasks.splice(firstSibling === -1 ? target.tasks.length : firstSibling, 0, parent);
 }
 
 const server = new McpServer({ name: "taskflow", version: "1.0.0" });
@@ -813,7 +876,7 @@ server.registerTool(
   {
     title: "Add card",
     description:
-      "Add a card to a board column, or a subtask of an existing card with parent_id. Labels must already exist; create them with create_label first.",
+      "Add a card to a board column, or a subtask of an existing card with parent_id. A subtask may go in any column of the parent's board; without `column` it joins the parent. Labels must already exist; create them with create_label first.",
     inputSchema: {
       board: z.string().optional().describe("Board name or id; not needed with parent_id"),
       column: z.string().optional().describe("Defaults to the board's first column"),
@@ -843,7 +906,7 @@ server.registerTool(
           );
         }
         targetBoard = parent.board;
-        targetColumn = parent.column;
+        targetColumn = column === undefined ? parent.column : requireColumn(parent.board, column);
       } else {
         if (board === undefined) {
           throw new ToolError("Pass a board, or a parent_id to add a subtask to a card.");
@@ -878,6 +941,7 @@ server.registerTool(
       if (parent !== undefined) {
         targetColumn.tasks ??= [];
         targetColumn.tasks.splice(subtaskInsertIndex(targetColumn.tasks, parent.task.id), 0, task);
+        syncParentColumn(targetBoard, parent.task.id);
         return text(
           `Added subtask "${task.title}" under "${parent.task.title}" in ${targetBoard.name} / ${targetColumn.name} (id ${task.id})`,
         );
@@ -965,7 +1029,7 @@ server.registerTool(
   {
     title: "Move card",
     description:
-      "Move a card to another column, optionally on a different board. A card's subtasks travel with it, and moving a subtask promotes it to a top-level card.",
+      "Move a card to another column, optionally on a different board. A card takes the subtasks in its own column with it. A subtask keeps its link and its parent follows it, unless it moves to another board, which promotes it.",
     inputSchema: {
       card_id: z.string(),
       column: z.string().describe("Destination column name or id"),
@@ -986,20 +1050,26 @@ server.registerTool(
         );
       }
 
+      // A subtask can only stay linked while it is on its parent's board.
+      const leavesBoard = destinationBoard !== found.board;
+      const parentId = found.task.parentId;
+
       const group = [found.task, ...childrenOf(found.column, found.task.id)];
       const moving = new Set(group.map((task) => task.id));
       found.column.tasks = (found.column.tasks ?? []).filter((task) => !moving.has(task.id));
 
-      found.task.parentId = null;
+      if (!wasSubtask || leavesBoard) found.task.parentId = null;
       found.task.updatedAt = nowIso();
 
       destinationColumn.tasks ??= [];
       if (position === "top") destinationColumn.tasks.unshift(...group);
       else destinationColumn.tasks.push(...group);
 
+      if (wasSubtask && !leavesBoard) syncParentColumn(destinationBoard, parentId);
+
       const carried =
         group.length > 1 ? ` with ${group.length - 1} subtask${group.length === 2 ? "" : "s"}` : "";
-      const promoted = wasSubtask ? ", promoted to a top-level card" : "";
+      const promoted = wasSubtask && leavesBoard ? ", promoted to a top-level card" : "";
       return text(
         `Moved "${found.task.title}" to ${destinationBoard.name} / ${destinationColumn.name}${carried}${promoted}`,
       );
@@ -1011,7 +1081,7 @@ server.registerTool(
   {
     title: "Make subtask",
     description:
-      "Turn a card into a subtask of another card. It keeps its description, labels, comments and attachments, and moves to the parent's column. Nesting is one level deep.",
+      "Turn a card into a subtask of another card. It keeps its own column, its description, labels, comments and attachments; the parent then moves to follow its subtasks. Nesting is one level deep.",
     inputSchema: {
       card_id: z.string(),
       parent_id: z.string().describe("The card that should own it"),
@@ -1030,28 +1100,31 @@ server.registerTool(
           `"${parent.task.title}" is itself a subtask, and nesting is only one level deep.`,
         );
       }
-      if (childrenOf(found.column, found.task.id).length > 0) {
+      if (childrenOfBoard(found.board, found.task.id).length > 0) {
         throw new ToolError(
           `"${found.task.title}" has subtasks of its own, so it cannot become one. Promote or move those first.`,
+        );
+      }
+      if (found.board !== parent.board) {
+        throw new ToolError(
+          `"${found.task.title}" and "${parent.task.title}" are on different boards; move one across first.`,
         );
       }
       if (found.task.parentId === parent.task.id) {
         return text(`"${found.task.title}" is already a subtask of "${parent.task.title}"`);
       }
 
-      found.column.tasks = (found.column.tasks ?? []).filter((task) => task.id !== found.task.id);
+      // The card stays where it is; the parent is the one that moves.
+      const kept = (found.column.tasks ?? []).filter((task) => task.id !== found.task.id);
       found.task.parentId = parent.task.id;
       found.task.updatedAt = nowIso();
+      kept.splice(subtaskInsertIndex(kept, parent.task.id), 0, found.task);
+      found.column.tasks = kept;
 
-      parent.column.tasks ??= [];
-      parent.column.tasks.splice(
-        subtaskInsertIndex(parent.column.tasks, parent.task.id),
-        0,
-        found.task,
-      );
+      syncParentColumn(found.board, parent.task.id);
 
       return text(
-        `"${found.task.title}" is now a subtask of "${parent.task.title}" in ${parent.board.name} / ${parent.column.name}`,
+        `"${found.task.title}" is now a subtask of "${parent.task.title}", staying in ${found.board.name} / ${found.column.name}`,
       );
     }),
 );
@@ -1077,6 +1150,8 @@ server.registerTool(
       found.task.updatedAt = nowIso();
       remaining.splice(subtaskInsertIndex(remaining, parentId), 0, found.task);
       found.column.tasks = remaining;
+
+      syncParentColumn(found.board, parentId);
 
       return text(
         `Promoted "${found.task.title}" to a top-level card in ${found.board.name} / ${found.column.name}`,

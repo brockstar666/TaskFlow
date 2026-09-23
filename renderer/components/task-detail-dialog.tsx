@@ -72,6 +72,7 @@ import {
   createComment,
   createLabel,
   createTask,
+  findTask,
   mapTask,
   moveTask,
   nextLabelColor,
@@ -79,7 +80,7 @@ import {
   removeTask,
   resolveLabels,
   setTaskCompleted,
-  subtasksOf,
+  subtasksOfBoard,
   toggleTaskLabel,
 } from "../lib/workspace-ops";
 
@@ -129,11 +130,16 @@ export function TaskDetailDialog({
   );
 
   const assignedLabels = resolveLabels(labels, task.labelIds);
-  const parent =
-    task.parentId === null
-      ? null
-      : (column.tasks.find((candidate) => candidate.id === task.parentId) ?? null);
-  const subtasks = subtasksOf(column, task.id);
+  // A parent can sit in any column of the board, not just this card's.
+  const parent = task.parentId === null ? null : (findTask(board, task.parentId)?.task ?? null);
+  const subtasks = subtasksOfBoard(board, task.id);
+  /** Subtasks can sit in other columns, so each row says where it is. */
+  const columnNameOf = (taskId: string): string | null => {
+    const found = board.columns.find((candidate) =>
+      candidate.tasks.some((current) => current.id === taskId),
+    );
+    return found === undefined || found.id === column.id ? null : found.name;
+  };
   const doneSubtasks = subtasks.filter((subtask) => subtask.completed).length;
 
   function commitNewSubtask() {
@@ -357,6 +363,9 @@ export function TaskDetailDialog({
                       {parent.title}
                     </Text>
                   </Button>
+                  {columnNameOf(parent.id) ? (
+                    <Badge color="secondary">{columnNameOf(parent.id)}</Badge>
+                  ) : null}
                   <Button
                     variant="transparent"
                     size="small"
@@ -593,6 +602,9 @@ export function TaskDetailDialog({
                         {subtask.title}
                       </Text>
                     </Button>
+                    {columnNameOf(subtask.id) ? (
+                      <Badge color="secondary">{columnNameOf(subtask.id)}</Badge>
+                    ) : null}
                     {/* A subtask carries its own due date, set without leaving the card. */}
                     <NativeDatePickerRoot
                       value={subtask.dueDate ?? ""}

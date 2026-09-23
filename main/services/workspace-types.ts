@@ -13,14 +13,7 @@ export type Priority = "none" | "low" | "medium" | "high";
 const PRIORITIES: readonly string[] = ["none", "low", "medium", "high"];
 
 /** Label colors are badge colors from the design system. */
-export type LabelColor =
-  | "blue"
-  | "green"
-  | "yellow"
-  | "orange"
-  | "red"
-  | "purple"
-  | "magenta";
+export type LabelColor = "blue" | "green" | "yellow" | "orange" | "red" | "purple" | "magenta";
 
 export const LABEL_COLORS: readonly LabelColor[] = [
   "blue",
@@ -74,14 +67,7 @@ const SMART_LIST_ICONS: readonly string[] = [
 
 export type DueFilter = "any" | "overdue" | "today" | "week" | "scheduled" | "none";
 
-const DUE_FILTERS: readonly string[] = [
-  "any",
-  "overdue",
-  "today",
-  "week",
-  "scheduled",
-  "none",
-];
+const DUE_FILTERS: readonly string[] = ["any", "overdue", "today", "week", "scheduled", "none"];
 
 export type StatusFilter = "any" | "open" | "completed";
 
@@ -130,8 +116,10 @@ export interface TaskComment {
 export interface Task {
   id: string;
   /**
-   * The card this one is a subtask of, or null for a top-level card. A subtask
-   * always sits in the same column as its parent, and nesting is one level deep.
+   * The card this one is a subtask of, or null for a top-level card. A subtask may
+   * sit in any column of its parent's board — one parent can have subtasks spread
+   * over several columns at once, and the parent follows them. Nesting is one level
+   * deep.
    */
   parentId: string | null;
   title: string;
@@ -443,19 +431,23 @@ function normalizeColumn(
 /**
  * Repair subtask links once a board's columns have been read.
  *
- * A subtask is an ordinary task naming another task in the same column as its
- * `parentId`, and nesting is one level deep. Links that cannot hold — a missing,
- * self-referential or cross-column parent, a parent that is itself a subtask, or a
- * cycle — are dropped, which simply leaves the card top level. Each column is then
- * reordered so a parent is immediately followed by its own subtasks: the order the
- * board renders, and the order drop positions are measured against.
+ * A subtask is an ordinary task naming another task *on the same board* as its
+ * `parentId`, and nesting is one level deep. The parent may sit in a different
+ * column — one card can have subtasks spread across several. Links that cannot
+ * hold — a missing or self-referential parent, a parent that is itself a subtask,
+ * or a cycle — are dropped, which simply leaves the card top level.
+ *
+ * Each column is then ordered so cards sharing a parent are contiguous, with the
+ * parent leading when it is in that column and the block otherwise keeping the
+ * position of its first subtask: the order the board renders, and the order drop
+ * positions are measured against.
  */
 function resolveSubtaskLinks(columns: BoardColumn[]): BoardColumn[] {
   // A link is only a candidate here; whether it survives depends on the parent
   // being top level, which is known once every candidate has been collected.
+  const ids = new Set(columns.flatMap((column) => column.tasks.map((task) => task.id)));
   const candidates = new Map<string, string>();
   for (const column of columns) {
-    const ids = new Set(column.tasks.map((task) => task.id));
     for (const task of column.tasks) {
       if (task.parentId === null || task.parentId === task.id) continue;
       if (!ids.has(task.parentId)) continue;
@@ -471,24 +463,19 @@ function resolveSubtaskLinks(columns: BoardColumn[]): BoardColumn[] {
   };
 
   return columns.map((column) => {
-    const subtasks = new Map<string, Task[]>();
+    const blocks = new Map<string, Task[]>();
     for (const task of column.tasks) {
       const parentId = parentOf(task.id);
-      if (parentId === null) continue;
-      const siblings = subtasks.get(parentId);
-      const linked = task.parentId === parentId ? task : { ...task, parentId };
-      if (siblings) siblings.push(linked);
-      else subtasks.set(parentId, [linked]);
+      const linked = parentId === task.parentId ? task : { ...task, parentId };
+      const key = parentId ?? task.id;
+
+      const block = blocks.get(key);
+      if (block === undefined) blocks.set(key, [linked]);
+      else if (parentId === null) block.unshift(linked);
+      else block.push(linked);
     }
 
-    const tasks: Task[] = [];
-    for (const task of column.tasks) {
-      if (parentOf(task.id) !== null) continue;
-      tasks.push(task.parentId === null ? task : { ...task, parentId: null });
-      tasks.push(...(subtasks.get(task.id) ?? []));
-    }
-
-    return { ...column, tasks };
+    return { ...column, tasks: [...blocks.values()].flat() };
   });
 }
 

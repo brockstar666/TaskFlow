@@ -8,14 +8,7 @@
 export type Priority = "none" | "low" | "medium" | "high";
 
 /** Label colors are badge colors from the design system. */
-export type LabelColor =
-  | "blue"
-  | "green"
-  | "yellow"
-  | "orange"
-  | "red"
-  | "purple"
-  | "magenta";
+export type LabelColor = "blue" | "green" | "yellow" | "orange" | "red" | "purple" | "magenta";
 
 /** Labels are defined once for the whole workspace and referenced by id from cards. */
 export interface Label {
@@ -83,8 +76,10 @@ export interface TaskComment {
 export interface Task {
   id: string;
   /**
-   * The card this one is a subtask of, or null for a top-level card. A subtask
-   * always sits in the same column as its parent, and nesting is one level deep.
+   * The card this one is a subtask of, or null for a top-level card. A subtask may
+   * sit in any column of its parent's board — one parent can have subtasks spread
+   * over several columns at once, and the parent follows them. Nesting is one level
+   * deep.
    */
   parentId: string | null;
   title: string;

@@ -24,7 +24,8 @@ interface ParentPickerDialogProps {
 
 /**
  * Pick the card a card should become a subtask of. Only top-level cards that can
- * legally take it are listed; choosing one from another column moves the card there.
+ * legally take it are listed; the card keeps its own column, because a parent may
+ * hold subtasks in several.
  */
 export function ParentPickerDialog({
   board,
@@ -59,8 +60,8 @@ export function ParentPickerDialog({
         <DialogHeader>
           <DialogTitle variant="regular">Make Subtask Of…</DialogTitle>
           <DialogDescription>
-            “{task.title}” keeps its comments, labels and attachments, and moves to the card you
-            pick.
+            “{task.title}” stays in its column and keeps its comments, labels and attachments.
+            The card you pick moves to follow its subtasks.
           </DialogDescription>
         </DialogHeader>
 

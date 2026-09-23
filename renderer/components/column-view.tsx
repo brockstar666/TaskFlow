@@ -14,7 +14,8 @@ import {
 import { cn } from "@glaze/core/utils";
 
 import { NamePromptDialog } from "./name-prompt-dialog";
-import { TaskCard } from "./task-card";
+import { SubtaskBadge, TaskCard } from "./task-card";
+import { setCollapsed, toggleCollapsed, useCollapsedParents } from "../lib/collapsed-subtasks";
 import { hasTaskPayload, TASK_MIME, type TaskDragState } from "../lib/drag";
 import type { BoardColumn, Label, Task } from "../lib/types";
 import { clearTaskAttachments, useWorkspaceWriter } from "../lib/workspace-hooks";
@@ -24,6 +25,7 @@ import {
   archiveColumnTasks,
   archiveTask,
   createTask,
+  groupStartIndex,
   makeSubtask,
   mapColumn,
   mapTask,
@@ -35,12 +37,120 @@ import {
   removeTask,
   resolveLabels,
   setTaskCompleted,
-  subtasksOf,
   type TaskGroup,
 } from "../lib/workspace-ops";
 
 function DropIndicator() {
   return <div className="h-0.5 shrink-0 rounded-full bg-accent" />;
+}
+
+/** The edge of a card stack, drawn under a parent whose subtasks here are folded in. */
+function CollapsedStackEdge({ dashed = false }: { dashed?: boolean }) {
+  return (
+    <div
+      aria-hidden
+      className={cn(
+        "-mt-1 mx-2 h-1 shrink-0 rounded-b-md border border-t-0",
+        dashed ? "border-dashed border-separator" : "border-secondary bg-control-subtle",
+      )}
+    />
+  );
+}
+
+interface GhostParentCardProps {
+  task: Task;
+  columnName: string;
+  /** Every subtask of this parent on the board, for the progress count. */
+  allSubtasks: Task[];
+  /** Whether the card being dragged may become a subtask of this parent. */
+  nestTarget: boolean;
+  collapsed: boolean;
+  onToggleCollapsed?: () => void;
+  onNest: (draggedTaskId: string) => void;
+  onNestHoverChange: (active: boolean) => void;
+  onOpen: () => void;
+}
+
+/**
+ * A parent that lives in another column, drawn dimmed over the subtasks it has
+ * here so a stray subtask still says whose it is. It cannot be dragged — the real
+ * card is the one place for that — but a card dropped on it becomes one more of
+ * its subtasks, in this column.
+ */
+function GhostParentCard({
+  task,
+  columnName,
+  allSubtasks,
+  nestTarget,
+  collapsed,
+  onToggleCollapsed,
+  onNest,
+  onNestHoverChange,
+  onOpen,
+}: GhostParentCardProps) {
+  const [nestHover, setNestHover] = React.useState(false);
+  const done = allSubtasks.filter((subtask) => subtask.completed).length;
+
+  function setHover(active: boolean) {
+    setNestHover(active);
+    onNestHoverChange(active);
+  }
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={`${task.title} (parent card in ${columnName})`}
+      onClick={onOpen}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        onOpen();
+      }}
+      // Taking the drop here nests the card under the parent this ghost stands for,
+      // which is how a parent picks up a subtask in a column it is not in.
+      onDragOver={(event) => {
+        if (!nestTarget || !hasTaskPayload(event.dataTransfer)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = "move";
+        if (!nestHover) setHover(true);
+      }}
+      onDragLeave={(event) => {
+        const next = event.relatedTarget as Node | null;
+        if (next && event.currentTarget.contains(next)) return;
+        if (nestHover) setHover(false);
+      }}
+      onDrop={(event) => {
+        if (!nestTarget || !hasTaskPayload(event.dataTransfer)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const draggedTaskId = event.dataTransfer.getData(TASK_MIME);
+        setHover(false);
+        if (draggedTaskId.length > 0) onNest(draggedTaskId);
+      }}
+      className={cn(
+        "flex cursor-default flex-col gap-1 rounded-card border border-dashed border-separator px-2.5 py-1.5 hover:bg-list-hover focus-visible:outline-2 focus-visible:outline-ring",
+        nestHover && "border-solid border-accent bg-list-selection",
+      )}
+    >
+      <Text variant="small" color="secondary" truncate className="min-w-0">
+        {task.title}
+      </Text>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <SubtaskBadge
+          title={task.title}
+          done={done}
+          total={allSubtasks.length}
+          collapsed={collapsed}
+          onToggleCollapsed={onToggleCollapsed}
+        />
+        <Text variant="small" color="quaternary" truncate className="min-w-0">
+          in {columnName}
+        </Text>
+      </div>
+    </div>
+  );
 }
 
 interface AddCardComposerProps {
@@ -148,6 +258,7 @@ export function ColumnView({
   onMakeSubtask,
 }: ColumnViewProps) {
   const write = useWorkspaceWriter();
+  const collapsedParents = useCollapsedParents();
   const listRef = React.useRef<HTMLDivElement | null>(null);
   const [dropIndex, setDropIndex] = React.useState<number | null>(null);
   const [subtaskComposerFor, setSubtaskComposerFor] = React.useState<string | null>(null);
@@ -158,12 +269,17 @@ export function ColumnView({
   const position = columns.findIndex((candidate) => candidate.id === column.id);
   const activeTaskCount = column.tasks.filter((task) => task.archivedAt === null).length;
 
+  /** Subtasks live in any column now, so counting them means looking at the board. */
+  function allSubtasksOf(taskId: string): Task[] {
+    return columns.flatMap((candidate) =>
+      candidate.tasks.filter((task) => task.parentId === taskId),
+    );
+  }
+
   /** Translate a position in the (possibly filtered) group list to the real list. */
   function toFullIndex(displayIndex: number): number {
     if (displayIndex >= visibleGroups.length) return column.tasks.length;
-    const taskId = visibleGroups[displayIndex].task.id;
-    const index = column.tasks.findIndex((task) => task.id === taskId);
-    return index === -1 ? column.tasks.length : index;
+    return groupStartIndex(column, visibleGroups[displayIndex]);
   }
 
   /** Drops land between whole groups, so a parent never separates from its subtasks. */
@@ -213,11 +329,12 @@ export function ColumnView({
   function nest(draggedTaskId: string, parentId: string) {
     setDropIndex(null);
     onDraggingTaskChange(null);
-    write((workspace) => makeSubtask(workspace, boardId, draggedTaskId, parentId));
+    // Dropping a card onto another card means landing in that card's column.
+    write((workspace) => makeSubtask(workspace, boardId, draggedTaskId, parentId, column.id));
   }
 
   async function deleteTask(task: Task) {
-    const ids = [task.id, ...subtasksOf(column, task.id).map((subtask) => subtask.id)];
+    const ids = [task.id, ...allSubtasksOf(task.id).map((subtask) => subtask.id)];
     await Promise.all(ids.map((id) => clearTaskAttachments(id).catch(() => undefined)));
     write((workspace) => removeTask(workspace, boardId, task.id));
   }
@@ -229,7 +346,18 @@ export function ColumnView({
     write((workspace) => removeColumn(workspace, boardId, column.id));
   }
 
-  function renderCard(task: Task, subtasks: Task[], nested: boolean) {
+  /**
+   * Folding is set aside while filtering: a group can be showing only because one of
+   * its subtasks matched, and hiding that subtask would hide the reason it is there.
+   */
+  function isCollapsed(parentId: string): boolean {
+    return !isFiltered && collapsedParents.has(parentId);
+  }
+
+  const toggleFor = (parentId: string) =>
+    isFiltered ? undefined : () => toggleCollapsed(parentId);
+
+  function renderCard(task: Task, subtasks: Task[], nested: boolean, ghostParent = false) {
     return (
       <TaskCard
         key={task.id}
@@ -239,9 +367,12 @@ export function ColumnView({
         currentColumnId={column.id}
         subtasks={subtasks}
         nested={nested}
+        collapsed={isCollapsed(task.id)}
+        onToggleCollapsed={toggleFor(task.id)}
         dragging={
           dragState?.taskId === task.id ||
-          (nested && task.parentId !== null && dragState?.taskId === task.parentId)
+          // A dragged parent only carries the subtasks in its own column.
+          (nested && !ghostParent && task.parentId !== null && dragState?.taskId === task.parentId)
         }
         nestTarget={canAcceptNest(task)}
         onOpen={() => onOpenTask(task.id)}
@@ -262,7 +393,11 @@ export function ColumnView({
         onMoveWithin={(delta) =>
           write((workspace) => moveTaskWithin(workspace, boardId, task.id, delta))
         }
-        onAddSubtask={() => setSubtaskComposerFor(task.id)}
+        onAddSubtask={() => {
+          // The new subtask has to be visible while it is being typed.
+          setCollapsed([task.id], false);
+          setSubtaskComposerFor(task.id);
+        }}
         onMakeSubtask={() => onMakeSubtask(task)}
         onPromote={() => write((workspace) => promoteSubtask(workspace, boardId, task.id))}
         onArchive={() => write((workspace) => archiveTask(workspace, boardId, task.id))}
@@ -277,7 +412,7 @@ export function ColumnView({
   }
 
   const pendingDeleteSubtasks =
-    pendingDeleteTask === null ? 0 : subtasksOf(column, pendingDeleteTask.id).length;
+    pendingDeleteTask === null ? 0 : allSubtasksOf(pendingDeleteTask.id).length;
 
   return (
     <section className="flex w-72 shrink-0 flex-col gap-2 rounded-panel bg-well p-2">
@@ -346,39 +481,65 @@ export function ColumnView({
         onDrop={handleDrop}
         className={cn("flex flex-col gap-1.5", visibleGroups.length === 0 && "min-h-20")}
       >
-        {visibleGroups.map((group, index) => (
-          <React.Fragment key={group.task.id}>
-            {dropIndex === index ? <DropIndicator /> : null}
-            <div data-task-group={group.task.id} className="flex flex-col gap-1">
-              {renderCard(group.task, group.subtasks, false)}
+        {visibleGroups.map((group, index) => {
+          const collapsed = isCollapsed(group.task.id) && group.subtasks.length > 0;
+          const shownSubtasks = collapsed ? [] : group.subtasks;
+          return (
+            <React.Fragment key={group.task.id}>
+              {dropIndex === index ? <DropIndicator /> : null}
+              <div
+                data-task-group={group.task.id}
+                data-collapsed={collapsed || undefined}
+                className="flex flex-col gap-1"
+              >
+                {group.ghost ? (
+                  <GhostParentCard
+                    task={group.task}
+                    columnName={group.ghostColumn ?? ""}
+                    allSubtasks={group.allSubtasks}
+                    nestTarget={canAcceptNest(group.task)}
+                    collapsed={collapsed}
+                    onToggleCollapsed={toggleFor(group.task.id)}
+                    onNest={(draggedTaskId) => nest(draggedTaskId, group.task.id)}
+                    onNestHoverChange={(active) => {
+                      if (active) setDropIndex(null);
+                    }}
+                    onOpen={() => onOpenTask(group.task.id)}
+                  />
+                ) : (
+                  renderCard(group.task, group.allSubtasks, false)
+                )}
 
-              {group.subtasks.length > 0 || subtaskComposerFor === group.task.id ? (
-                <div className="ml-2.5 flex flex-col gap-1 border-l border-separator pl-2">
-                  {group.subtasks.map((subtask) => renderCard(subtask, [], true))}
+                {collapsed ? <CollapsedStackEdge dashed={group.ghost} /> : null}
 
-                  {subtaskComposerFor === group.task.id ? (
-                    <AddCardComposer
-                      startActive
-                      placeholder="What is the next step?"
-                      onDismiss={() => setSubtaskComposerFor(null)}
-                      onAdd={(title) =>
-                        write((workspace) =>
-                          addSubtask(
-                            workspace,
-                            boardId,
-                            column.id,
-                            group.task.id,
-                            createTask(title, group.task.id),
-                          ),
-                        )
-                      }
-                    />
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          </React.Fragment>
-        ))}
+                {shownSubtasks.length > 0 || subtaskComposerFor === group.task.id ? (
+                  <div className="ml-2.5 flex flex-col gap-1 border-l border-separator pl-2">
+                    {shownSubtasks.map((subtask) => renderCard(subtask, [], true, group.ghost))}
+
+                    {subtaskComposerFor === group.task.id ? (
+                      <AddCardComposer
+                        startActive
+                        placeholder="What is the next step?"
+                        onDismiss={() => setSubtaskComposerFor(null)}
+                        onAdd={(title) =>
+                          write((workspace) =>
+                            addSubtask(
+                              workspace,
+                              boardId,
+                              column.id,
+                              group.task.id,
+                              createTask(title, group.task.id),
+                            ),
+                          )
+                        }
+                      />
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </React.Fragment>
+          );
+        })}
 
         {dropIndex !== null && dropIndex >= visibleGroups.length ? <DropIndicator /> : null}
 

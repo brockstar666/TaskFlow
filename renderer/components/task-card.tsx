@@ -1,5 +1,13 @@
 import * as React from "react";
-import { CalendarDays, Flag, ListTree, MessageSquare, Paperclip } from "lucide-react";
+import {
+  CalendarDays,
+  ChevronDown,
+  ChevronRight,
+  Flag,
+  ListTree,
+  MessageSquare,
+  Paperclip,
+} from "lucide-react";
 import {
   Badge,
   Checkbox,
@@ -41,6 +49,54 @@ function dueDateColor(dueDate: string): BadgeColor {
   return "secondary";
 }
 
+interface SubtaskBadgeProps {
+  title: string;
+  done: number;
+  total: number;
+  collapsed: boolean;
+  /** Omitted when folding is unavailable (e.g. while the board is filtered). */
+  onToggleCollapsed?: () => void;
+}
+
+/**
+ * The `done/total` subtask badge. On a parent it doubles as the disclosure control
+ * that folds its subtasks into the card, shared by real and ghost parent cards.
+ */
+export function SubtaskBadge({
+  title,
+  done,
+  total,
+  collapsed,
+  onToggleCollapsed,
+}: SubtaskBadgeProps) {
+  const badge = (
+    <Badge color="secondary">
+      <ListTree />
+      {done}/{total}
+      {onToggleCollapsed ? collapsed ? <ChevronRight /> : <ChevronDown /> : null}
+    </Badge>
+  );
+  if (!onToggleCollapsed) return badge;
+
+  return (
+    <button
+      type="button"
+      aria-expanded={!collapsed}
+      aria-label={collapsed ? `Show subtasks of ${title}` : `Hide subtasks of ${title}`}
+      title={collapsed ? "Show Subtasks" : "Hide Subtasks"}
+      // The badge sits inside a clickable, draggable card; keep its clicks its own.
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggleCollapsed();
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+      className="flex cursor-default rounded-full hover:opacity-75 focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      {badge}
+    </button>
+  );
+}
+
 interface TaskCardProps {
   task: Task;
   labels: Label[];
@@ -49,6 +105,9 @@ interface TaskCardProps {
   /** This card's own subtasks; always empty for a subtask card. */
   subtasks: Task[];
   nested: boolean;
+  /** Whether this parent's subtasks are folded into it. */
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
   dragging: boolean;
   /** Whether the card being dragged right now may be dropped onto this one. */
   nestTarget: boolean;
@@ -76,6 +135,8 @@ export function TaskCard({
   currentColumnId,
   subtasks,
   nested,
+  collapsed = false,
+  onToggleCollapsed,
   dragging,
   nestTarget,
   onOpen,
@@ -189,10 +250,13 @@ export function TaskCard({
           {hasMeta ? (
             <div className="flex flex-wrap items-center gap-1.5 pl-6">
               {subtasks.length > 0 ? (
-                <Badge color="secondary">
-                  <ListTree />
-                  {doneSubtasks}/{subtasks.length}
-                </Badge>
+                <SubtaskBadge
+                  title={task.title}
+                  done={doneSubtasks}
+                  total={subtasks.length}
+                  collapsed={collapsed}
+                  onToggleCollapsed={onToggleCollapsed}
+                />
               ) : null}
 
               {task.priority !== "none" ? (
@@ -251,10 +315,7 @@ export function TaskCard({
           <ContextMenuItem onSelect={() => onSetDueDate(todayIso())}>Today</ContextMenuItem>
           <ContextMenuItem onSelect={() => onSetDueDate(addDaysIso(1))}>Tomorrow</ContextMenuItem>
           <ContextMenuItem onSelect={() => onSetDueDate(addDaysIso(7))}>Next Week</ContextMenuItem>
-          <ContextMenuItem
-            disabled={task.dueDate === null}
-            onSelect={() => onSetDueDate(null)}
-          >
+          <ContextMenuItem disabled={task.dueDate === null} onSelect={() => onSetDueDate(null)}>
             Clear Due Date
           </ContextMenuItem>
         </ContextMenuSub>
@@ -265,19 +326,18 @@ export function TaskCard({
         <ContextMenuItem icon="arrow.down" onSelect={() => onMoveWithin(1)}>
           Move Down
         </ContextMenuItem>
-        {nested ? null : (
-          <ContextMenuSub label="Move to Column" icon="tray.full">
-            {columns.map((column) => (
-              <ContextMenuItem
-                key={column.id}
-                disabled={column.id === currentColumnId}
-                onSelect={() => onMoveToColumn(column.id)}
-              >
-                {column.name}
-              </ContextMenuItem>
-            ))}
-          </ContextMenuSub>
-        )}
+        {/* A subtask can move columns on its own now; its parent follows it. */}
+        <ContextMenuSub label="Move to Column" icon="tray.full">
+          {columns.map((column) => (
+            <ContextMenuItem
+              key={column.id}
+              disabled={column.id === currentColumnId}
+              onSelect={() => onMoveToColumn(column.id)}
+            >
+              {column.name}
+            </ContextMenuItem>
+          ))}
+        </ContextMenuSub>
         <ContextMenuSeparator />
         {nested ? (
           <ContextMenuItem icon="arrow.turn.up.left" onSelect={onPromote}>
@@ -291,6 +351,14 @@ export function TaskCard({
             {subtasks.length === 0 ? (
               <ContextMenuItem icon="arrow.turn.down.right" onSelect={onMakeSubtask}>
                 Make Subtask of…
+              </ContextMenuItem>
+            ) : null}
+            {subtasks.length > 0 && onToggleCollapsed ? (
+              <ContextMenuItem
+                icon={collapsed ? "chevron.down" : "chevron.right"}
+                onSelect={onToggleCollapsed}
+              >
+                {collapsed ? "Show Subtasks" : "Hide Subtasks"}
               </ContextMenuItem>
             ) : null}
           </>
