@@ -21,7 +21,7 @@ import {
 } from "@glaze/core/components";
 import { cn } from "@glaze/core/utils";
 
-import { hasTaskPayload, TASK_MIME } from "../lib/drag";
+import { hasTaskPayload, isOverNestZone, TASK_MIME } from "../lib/drag";
 import { addDaysIso, daysUntil, formatDueDate, todayIso } from "../lib/format";
 import type { BoardColumn, Label, Priority, Task } from "../lib/types";
 
@@ -194,6 +194,11 @@ export function TaskCard({
           // the list — is what nests one card under another.
           onDragOver={(event) => {
             if (!nestTarget || !hasTaskPayload(event.dataTransfer)) return;
+            // Near an edge the column places the card above or below this one instead.
+            if (!isOverNestZone(event)) {
+              if (nestHover) setHover(false);
+              return;
+            }
             event.preventDefault();
             event.stopPropagation();
             event.dataTransfer.dropEffect = "move";
@@ -205,7 +210,9 @@ export function TaskCard({
             if (nestHover) setHover(false);
           }}
           onDrop={(event) => {
-            if (!nestTarget || !hasTaskPayload(event.dataTransfer)) return;
+            if (!nestTarget || !hasTaskPayload(event.dataTransfer) || !isOverNestZone(event)) {
+              return;
+            }
             event.preventDefault();
             event.stopPropagation();
             const draggedTaskId = event.dataTransfer.getData(TASK_MIME);

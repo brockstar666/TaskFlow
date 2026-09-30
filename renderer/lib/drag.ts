@@ -21,6 +21,17 @@ export function hasTaskPayload(dataTransfer: DataTransfer): boolean {
   return Array.from(dataTransfer.types).includes(TASK_MIME);
 }
 
+/**
+ * Whether the pointer is over the middle of a card, the only part that nests a
+ * dropped card under it. The top and bottom edges fall through to the column, so a
+ * card can always be placed above or below another — even the only one there.
+ */
+export function isOverNestZone(event: { clientY: number; currentTarget: Element }): boolean {
+  const rect = event.currentTarget.getBoundingClientRect();
+  const edge = Math.min(rect.height * 0.3, 18);
+  return event.clientY > rect.top + edge && event.clientY < rect.bottom - edge;
+}
+
 export function hasFilePayload(dataTransfer: DataTransfer): boolean {
   return Array.from(dataTransfer.types).includes("Files");
 }

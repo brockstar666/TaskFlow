@@ -63,12 +63,12 @@
     "appId": "taskflow-local-t1g6bbwy",
     "variant": "local",
     "capabilities": {},
-    "sdkVersion": "0.14.2.0",
+    "sdkVersion": "0.14.3.0",
     "createdAt": "2026-08-31T15:52:53.242Z",
     "lastMigration": "sdk-projection-paths",
     "host": {
-      "minVersion": "0.14.2.0"
+      "minVersion": "0.14.3.0"
     },
-    "updatedAt": 1790172753393
+    "updatedAt": 1790778762099
   }
 }

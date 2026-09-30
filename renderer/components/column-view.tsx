@@ -16,7 +16,7 @@ import { cn } from "@glaze/core/utils";
 import { NamePromptDialog } from "./name-prompt-dialog";
 import { SubtaskBadge, TaskCard } from "./task-card";
 import { setCollapsed, toggleCollapsed, useCollapsedParents } from "../lib/collapsed-subtasks";
-import { hasTaskPayload, TASK_MIME, type TaskDragState } from "../lib/drag";
+import { hasTaskPayload, isOverNestZone, TASK_MIME, type TaskDragState } from "../lib/drag";
 import type { BoardColumn, Label, Task } from "../lib/types";
 import { clearTaskAttachments, useWorkspaceWriter } from "../lib/workspace-hooks";
 import {
@@ -111,6 +111,10 @@ function GhostParentCard({
       // which is how a parent picks up a subtask in a column it is not in.
       onDragOver={(event) => {
         if (!nestTarget || !hasTaskPayload(event.dataTransfer)) return;
+        if (!isOverNestZone(event)) {
+          if (nestHover) setHover(false);
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         event.dataTransfer.dropEffect = "move";
@@ -122,7 +126,7 @@ function GhostParentCard({
         if (nestHover) setHover(false);
       }}
       onDrop={(event) => {
-        if (!nestTarget || !hasTaskPayload(event.dataTransfer)) return;
+        if (!nestTarget || !hasTaskPayload(event.dataTransfer) || !isOverNestZone(event)) return;
         event.preventDefault();
         event.stopPropagation();
         const draggedTaskId = event.dataTransfer.getData(TASK_MIME);
@@ -415,7 +419,14 @@ export function ColumnView({
     pendingDeleteTask === null ? 0 : allSubtasksOf(pendingDeleteTask.id).length;
 
   return (
-    <section className="flex w-72 shrink-0 flex-col gap-2 rounded-panel bg-well p-2">
+    // The whole column takes drops — header, padding and composer included — so a
+    // card can land below the last one rather than only on it.
+    <section
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className="flex w-72 shrink-0 flex-col gap-2 rounded-panel bg-well p-2"
+    >
       <header className="flex items-center gap-2 pl-1">
         <Text variant="small-strong" truncate className="min-w-0 flex-1">
           {column.name}
@@ -476,9 +487,6 @@ export function ColumnView({
 
       <div
         ref={listRef}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
         className={cn("flex flex-col gap-1.5", visibleGroups.length === 0 && "min-h-20")}
       >
         {visibleGroups.map((group, index) => {
