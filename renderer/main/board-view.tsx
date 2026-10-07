@@ -1,9 +1,10 @@
 import * as React from "react";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { MoreHorizontal, Plus } from "lucide-react";
+import { Archive, MoreHorizontal, Plus } from "lucide-react";
 import {
   AlertDialog,
   Button,
+  Callout,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -29,6 +30,7 @@ import { errorMessage } from "../lib/ipc";
 import type { FilterCriteria, Task } from "../lib/types";
 import { clearTaskAttachments, useWorkspace, useWorkspaceWriter } from "../lib/workspace-hooks";
 import {
+  archiveBoard,
   collectArchivedTasks,
   collectTaskIds,
   createColumn,
@@ -39,6 +41,7 @@ import {
   matchesQuery,
   removeBoard,
   resolveLabels,
+  restoreBoard,
   subtasksOfBoard,
   visibleTaskGroups,
 } from "../lib/workspace-ops";
@@ -218,6 +221,25 @@ export function BoardView() {
                   Archived Cards{archivedCount > 0 ? ` (${archivedCount})` : ""}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
+                {board.archivedAt === null ? (
+                  <DropdownMenuItem
+                    icon="archivebox"
+                    onSelect={() => {
+                      write((current) => archiveBoard(current, boardId));
+                      // The board leaves the list, so move on to the next one.
+                      void navigate({ to: "/" });
+                    }}
+                  >
+                    Archive Board
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem
+                    icon="arrow.uturn.backward"
+                    onSelect={() => write((current) => restoreBoard(current, boardId))}
+                  >
+                    Restore Board
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem
                   icon="trash"
                   color="red"
@@ -230,6 +252,25 @@ export function BoardView() {
           </>
         }
       >
+        {board.archivedAt !== null ? (
+          <div className="px-4 pb-3">
+            <Callout
+              icon={<Archive />}
+              actions={
+                <Button
+                  size="small"
+                  onClick={() => write((current) => restoreBoard(current, boardId))}
+                >
+                  Restore Board
+                </Button>
+              }
+            >
+              This board is archived. Its cards are left out of filters and smart lists until you
+              restore it.
+            </Callout>
+          </div>
+        ) : null}
+
         {board.columns.length === 0 ? (
           <EmptyState
             placement="viewport"

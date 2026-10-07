@@ -146,6 +146,8 @@ export interface Board {
   name: string;
   columns: BoardColumn[];
   createdAt: string;
+  /** Set when the board is archived: out of the sidebar's Boards list and every filter. */
+  archivedAt: string | null;
 }
 
 export interface Workspace {
@@ -494,6 +496,7 @@ function normalizeBoard(input: unknown, palette: LabelPalette): Board | null {
     id: asString(record.id, randomUUID()),
     name: asString(record.name, "Untitled board"),
     createdAt: asString(record.createdAt, new Date().toISOString()),
+    archivedAt: asIsoOrNull(record.archivedAt),
     columns: resolveSubtaskLinks(
       asArray(record.columns)
         .map((entry) => normalizeColumn(entry, palette, boardLabelIds))
@@ -623,6 +626,7 @@ export function createStarterWorkspace(): Workspace {
         id: randomUUID(),
         name: "Personal",
         createdAt: new Date().toISOString(),
+        archivedAt: null,
         columns: [
           {
             id: randomUUID(),

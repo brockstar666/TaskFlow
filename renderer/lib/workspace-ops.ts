@@ -38,6 +38,7 @@ export function createBoard(name: string): Board {
     id: createId(),
     name,
     createdAt: nowIso(),
+    archivedAt: null,
     columns: [createColumn("To Do"), createColumn("In Progress"), createColumn("Done")],
   };
 }
@@ -156,9 +157,7 @@ export function subtasksOf(column: BoardColumn, taskId: string): Task[] {
 
 /** This card's subtasks anywhere on the board, in column order. */
 export function subtasksOfBoard(board: Board, taskId: string): Task[] {
-  return board.columns.flatMap((column) =>
-    column.tasks.filter((task) => task.parentId === taskId),
-  );
+  return board.columns.flatMap((column) => column.tasks.filter((task) => task.parentId === taskId));
 }
 
 /**
@@ -178,9 +177,7 @@ function regroupColumn(column: BoardColumn): BoardColumn {
   }
 
   const tasks = [...blocks.values()].flat();
-  return tasks.every((task, index) => task === column.tasks[index])
-    ? column
-    : { ...column, tasks };
+  return tasks.every((task, index) => task === column.tasks[index]) ? column : { ...column, tasks };
 }
 
 /** Update one task anywhere on a board, stamping `updatedAt`. */
@@ -494,8 +491,7 @@ export function restoreTask(workspace: Workspace, boardId: string, taskId: strin
 
     const { task } = located;
     const parent = task.parentId === null ? undefined : findTask(board, task.parentId)?.task;
-    const orphaned =
-      task.parentId !== null && (parent === undefined || parent.archivedAt !== null);
+    const orphaned = task.parentId !== null && (parent === undefined || parent.archivedAt !== null);
 
     const restored = mapColumns(board, (column) => {
       let changed = false;
@@ -826,6 +822,27 @@ export function removeColumn(workspace: Workspace, boardId: string, columnId: st
 
 export function removeBoard(workspace: Workspace, boardId: string): Workspace {
   return { ...workspace, boards: workspace.boards.filter((board) => board.id !== boardId) };
+}
+
+/** Boards still in use, in sidebar order. */
+export function activeBoards(workspace: Workspace): Board[] {
+  return workspace.boards.filter((board) => board.archivedAt === null);
+}
+
+/**
+ * Put a board away without deleting it. Its cards are untouched; it just leaves the
+ * Boards list and stops counting toward filters and smart lists.
+ */
+export function archiveBoard(workspace: Workspace, boardId: string): Workspace {
+  return mapBoard(workspace, boardId, (board) =>
+    board.archivedAt === null ? { ...board, archivedAt: nowIso() } : board,
+  );
+}
+
+export function restoreBoard(workspace: Workspace, boardId: string): Workspace {
+  return mapBoard(workspace, boardId, (board) =>
+    board.archivedAt === null ? board : { ...board, archivedAt: null },
+  );
 }
 
 export function createLabel(name: string, color: LabelColor): Label {

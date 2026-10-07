@@ -1,16 +1,10 @@
 import * as React from "react";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  Button,
-  EmptyState,
-  Toolbar,
-  ToolbarContent,
-  ToolbarTitle,
-} from "@glaze/core/components";
+import { Button, EmptyState, Toolbar, ToolbarContent, ToolbarTitle } from "@glaze/core/components";
 
 import { NamePromptDialog } from "../components/name-prompt-dialog";
 import { useWorkspace, useWorkspaceWriter } from "../lib/workspace-hooks";
-import { createBoard } from "../lib/workspace-ops";
+import { activeBoards, createBoard } from "../lib/workspace-ops";
 
 /**
  * Landing route: hands off to the first board, or offers to create one when the
@@ -22,7 +16,8 @@ export function BoardIndexView() {
   const write = useWorkspaceWriter();
   const [createOpen, setCreateOpen] = React.useState(false);
 
-  const firstBoardId = workspace?.boards[0]?.id;
+  const firstBoardId = workspace ? activeBoards(workspace)[0]?.id : undefined;
+  const hasArchived = workspace?.boards.some((board) => board.archivedAt !== null) ?? false;
 
   React.useEffect(() => {
     if (!firstBoardId) return;
@@ -51,8 +46,12 @@ export function BoardIndexView() {
 
       {!isPending && !firstBoardId ? (
         <EmptyState
-          title="No boards yet"
-          description="Create a board to start organizing tasks into columns."
+          title={hasArchived ? "No active boards" : "No boards yet"}
+          description={
+            hasArchived
+              ? "Every board is archived. Restore one from Archived Boards in the sidebar, or create a new one."
+              : "Create a board to start organizing tasks into columns."
+          }
           actions={<Button onClick={() => setCreateOpen(true)}>New Board</Button>}
         />
       ) : null}

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { LayoutGrid, Plus } from "lucide-react";
+import { Archive, LayoutGrid, Plus } from "lucide-react";
 import {
   AlertDialog,
   Button,
@@ -31,7 +31,14 @@ import {
 } from "../lib/filters";
 import type { Board, SmartList } from "../lib/types";
 import { clearTaskAttachments, useWorkspace, useWorkspaceWriter } from "../lib/workspace-hooks";
-import { collectTaskIds, createBoard, mapBoard, removeBoard } from "../lib/workspace-ops";
+import {
+  archiveBoard,
+  collectTaskIds,
+  createBoard,
+  mapBoard,
+  removeBoard,
+  restoreBoard,
+} from "../lib/workspace-ops";
 
 const BOARD_PATH_PREFIX = "/boards/";
 const FILTER_PATH_PREFIX = "/filters/";
@@ -46,7 +53,9 @@ function openTaskCount(board: Board): number {
 }
 
 function segmentAfter(pathname: string, prefix: string): string | undefined {
-  return pathname.startsWith(prefix) ? decodeURIComponent(pathname.slice(prefix.length)) : undefined;
+  return pathname.startsWith(prefix)
+    ? decodeURIComponent(pathname.slice(prefix.length))
+    : undefined;
 }
 
 export function BoardSidebar() {
@@ -79,14 +88,18 @@ export function BoardSidebar() {
 
   const visibleFilters = BUILT_IN_FILTERS.filter((filter) => matchesName(filter.name));
   const visibleLists = smartLists.filter((list) => matchesName(list.name));
-  const visibleBoards = boards.filter((board) => matchesName(board.name));
+  const liveBoards = boards.filter((board) => board.archivedAt === null);
+  const archivedBoards = boards.filter((board) => board.archivedAt !== null);
+  const visibleBoards = liveBoards.filter((board) => matchesName(board.name));
+  const visibleArchived = archivedBoards.filter((board) => matchesName(board.name));
   const nothingMatches =
     searching &&
     visibleFilters.length === 0 &&
     visibleLists.length === 0 &&
-    visibleBoards.length === 0;
+    visibleBoards.length === 0 &&
+    visibleArchived.length === 0;
 
-  const openTotal = boards.reduce((total, board) => total + openTaskCount(board), 0);
+  const openTotal = liveBoards.reduce((total, board) => total + openTaskCount(board), 0);
 
   function openBoard(boardId: string) {
     void navigate({ to: "/boards/$boardId", params: { boardId }, search: {} });
@@ -96,6 +109,12 @@ export function BoardSidebar() {
     const board = createBoard(name);
     write((current) => ({ ...current, boards: [...current.boards, board] }));
     openBoard(board.id);
+  }
+
+  function handleArchive(board: Board) {
+    write((current) => archiveBoard(current, board.id));
+    // The board leaves the list, so move on to the next one.
+    if (activeBoardId === board.id) void navigate({ to: "/" });
   }
 
   async function handleDelete(board: Board) {
@@ -239,6 +258,43 @@ export function BoardSidebar() {
                 <ContextMenuContent>
                   <ContextMenuItem icon="pencil" onSelect={() => setRenameTarget(board)}>
                     Rename Board
+                  </ContextMenuItem>
+                  <ContextMenuItem icon="archivebox" onSelect={() => handleArchive(board)}>
+                    Archive Board
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem icon="trash" color="red" onSelect={() => setDeleteTarget(board)}>
+                    Delete Board
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
+            ))}
+          </SidebarListGroup>
+        ) : null}
+
+        {visibleArchived.length > 0 ? (
+          <SidebarListGroup
+            collapsible
+            defaultOpen={false}
+            title="Archived Boards"
+            forceOpen={searching}
+          >
+            {visibleArchived.map((board) => (
+              <ContextMenu key={board.id}>
+                <ContextMenuTrigger asChild>
+                  <SidebarListItem
+                    selected={board.id === activeBoardId}
+                    onClick={() => openBoard(board.id)}
+                    icon={<Archive />}
+                    title={board.name}
+                  />
+                </ContextMenuTrigger>
+                <ContextMenuContent>
+                  <ContextMenuItem
+                    icon="arrow.uturn.backward"
+                    onSelect={() => write((current) => restoreBoard(current, board.id))}
+                  >
+                    Restore Board
                   </ContextMenuItem>
                   <ContextMenuSeparator />
                   <ContextMenuItem icon="trash" color="red" onSelect={() => setDeleteTarget(board)}>

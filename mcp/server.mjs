@@ -410,6 +410,7 @@ server.registerTool(
         workspace.boards.map((board) => ({
           id: board.id,
           name: board.name,
+          archived: board.archivedAt != null,
           columns: (board.columns ?? []).map((column) => ({
             name: column.name,
             cards: (column.tasks ?? []).filter((task) => task.archivedAt == null).length,
@@ -662,6 +663,7 @@ server.registerTool(
         id: randomUUID(),
         name: trimmed,
         createdAt: nowIso(),
+        archivedAt: null,
         columns: columnNames.map((columnName) => ({
           id: randomUUID(),
           name: columnName,
@@ -695,6 +697,29 @@ server.registerTool(
       const previous = target.name;
       target.name = trimmed;
       return text(`Renamed board "${previous}" to "${trimmed}"`);
+    }),
+);
+
+server.registerTool(
+  "archive_board",
+  {
+    title: "Archive board",
+    description:
+      "Archive a board, or restore an archived one. Nothing is deleted: an archived board leaves the app's Boards list and its cards stop counting toward filters and smart lists.",
+    inputSchema: {
+      board: z.string().describe("Board name or id"),
+      archived: z.boolean().optional().describe("false restores the board (default true)"),
+    },
+  },
+  async ({ board, archived = true }) =>
+    mutate((workspace) => {
+      const target = requireBoard(workspace, board);
+      const isArchived = target.archivedAt != null;
+      if (isArchived === archived) {
+        return text(`Board "${target.name}" is already ${archived ? "archived" : "active"}.`);
+      }
+      target.archivedAt = archived ? nowIso() : null;
+      return text(`${archived ? "Archived" : "Restored"} board "${target.name}"`);
     }),
 );
 

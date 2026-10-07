@@ -198,15 +198,20 @@ export function SmartListDialog({
                 All boards
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              {workspace.boards.map((board) => (
-                <DropdownMenuCheckboxItem
-                  key={board.id}
-                  checked={criteria.boardIds.includes(board.id)}
-                  onCheckedChange={() => toggleBoard(board.id)}
-                >
-                  {board.name}
-                </DropdownMenuCheckboxItem>
-              ))}
+              {/* Archived boards only appear when already chosen, so they can be unchosen. */}
+              {workspace.boards
+                .filter(
+                  (board) => board.archivedAt === null || criteria.boardIds.includes(board.id),
+                )
+                .map((board) => (
+                  <DropdownMenuCheckboxItem
+                    key={board.id}
+                    checked={criteria.boardIds.includes(board.id)}
+                    onCheckedChange={() => toggleBoard(board.id)}
+                  >
+                    {board.archivedAt === null ? board.name : `${board.name} (Archived)`}
+                  </DropdownMenuCheckboxItem>
+                ))}
             </DropdownMenuContent>
           </DropdownMenu>
         </Field>
@@ -262,9 +267,10 @@ export function SmartListDialog({
         </Field>
 
         <Field label="Due date">
-          <Select value={criteria.due} onValueChange={(value) =>
-            setCriteria((current) => ({ ...current, due: toDue(value) }))
-          }>
+          <Select
+            value={criteria.due}
+            onValueChange={(value) => setCriteria((current) => ({ ...current, due: toDue(value) }))}
+          >
             <SelectTrigger size="small" className="w-44">
               <SelectValue />
             </SelectTrigger>

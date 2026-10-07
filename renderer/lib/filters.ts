@@ -149,6 +149,8 @@ export interface CardMatch {
 export function collectMatches(workspace: Workspace, criteria: FilterCriteria): CardMatch[] {
   const matches: CardMatch[] = [];
   for (const board of workspace.boards) {
+    // An archived board is put away: its cards stay out of every filter and list.
+    if (board.archivedAt !== null) continue;
     if (criteria.boardIds.length > 0 && !criteria.boardIds.includes(board.id)) continue;
     for (const column of board.columns) {
       for (const task of column.tasks) {
@@ -291,9 +293,7 @@ export function updateSmartList(
   listId: string,
   update: (list: SmartList) => SmartList,
 ): Workspace {
-  const smartLists = workspace.smartLists.map((list) =>
-    list.id === listId ? update(list) : list,
-  );
+  const smartLists = workspace.smartLists.map((list) => (list.id === listId ? update(list) : list));
   return smartLists.every((list, index) => list === workspace.smartLists[index])
     ? workspace
     : { ...workspace, smartLists };

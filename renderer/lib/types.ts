@@ -106,6 +106,8 @@ export interface Board {
   name: string;
   columns: BoardColumn[];
   createdAt: string;
+  /** Set when the board is archived: out of the sidebar's Boards list and every filter. */
+  archivedAt: string | null;
 }
 
 export interface Workspace {
