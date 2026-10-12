@@ -59,6 +59,31 @@ export function addDaysIso(days: number): string {
   return toDateOnly(date);
 }
 
+const MONTH_KEY = /^(\d{4})-(\d{2})$/;
+
+/** `yyyy-MM`, how the calendar's month is kept in the URL. */
+export function toMonthKey(date: Date): string {
+  return `${date.getFullYear()}-${`${date.getMonth() + 1}`.padStart(2, "0")}`;
+}
+
+export function parseMonthKey(key: string): { year: number; monthIndex: number } | null {
+  const match = MONTH_KEY.exec(key);
+  if (!match) return null;
+  const monthIndex = Number(match[2]) - 1;
+  if (monthIndex < 0 || monthIndex > 11) return null;
+  return { year: Number(match[1]), monthIndex };
+}
+
+export function isMonthKey(value: unknown): value is string {
+  return typeof value === "string" && parseMonthKey(value) !== null;
+}
+
+export function shiftMonth(key: string, delta: number): string {
+  const parsed = parseMonthKey(key);
+  const base = parsed ? new Date(parsed.year, parsed.monthIndex, 1) : new Date();
+  return toMonthKey(new Date(base.getFullYear(), base.getMonth() + delta, 1));
+}
+
 export function formatTimestamp(iso: string): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso;

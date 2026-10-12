@@ -7,6 +7,7 @@ import {
 import { QueryClient } from "@tanstack/react-query";
 import { ErrorBoundaryView } from "@glaze/core/components";
 
+import { isMonthKey } from "../lib/format";
 import { BoardIndexView } from "./board-index-view";
 import { BoardView } from "./board-view";
 import { FilterRouteView, SmartListRouteView } from "./card-list-view";
@@ -53,13 +54,21 @@ const boardRoute = createRoute({
   },
 });
 
+/** A filter can also be shown as a month calendar; the month is `yyyy-MM`. */
+export interface FilterSearch extends BoardSearch {
+  view?: "calendar";
+  month?: string;
+}
+
 /** Fixed filters (`all`, `late`, `today`, `scheduled`) and saved smart lists. */
 const filterRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/filters/$filterId",
   component: FilterRouteView,
-  validateSearch: (search: Record<string, unknown>): BoardSearch => ({
+  validateSearch: (search: Record<string, unknown>): FilterSearch => ({
     task: typeof search.task === "string" && search.task.length > 0 ? search.task : undefined,
+    view: search.view === "calendar" ? "calendar" : undefined,
+    month: isMonthKey(search.month) ? search.month : undefined,
   }),
   staticData: {
     title: "Filter",

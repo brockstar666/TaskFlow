@@ -4,12 +4,13 @@
  *
  * Cards open in the same detail dialog the board uses, so a list is a real place to
  * work rather than a read-only report. The open card is `?task=<id>` search state,
- * matching the board route.
+ * matching the board route. A view that offers a calendar (Scheduled) also keeps
+ * `?view=calendar&month=yyyy-MM` there.
  */
 
 import * as React from "react";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { CalendarDays, MoreHorizontal } from "lucide-react";
+import { CalendarDays, List as ListIcon, MoreHorizontal } from "lucide-react";
 import {
   AlertDialog,
   Badge,
@@ -23,11 +24,14 @@ import {
   EmptyState,
   List,
   ScrollArea,
+  SegmentedControl,
+  SegmentedControlItem,
   Text,
   ToolbarSearchButton,
 } from "@glaze/core/components";
 import { cn } from "@glaze/core/utils";
 
+import { DueCalendar } from "../components/due-calendar";
 import { ParentPickerDialog } from "../components/parent-picker-dialog";
 import { SmartListDialog } from "../components/smart-list-dialog";
 import { TaskDetailDialog } from "../components/task-detail-dialog";
@@ -42,7 +46,7 @@ import {
   updateSmartList,
   type CardMatch,
 } from "../lib/filters";
-import { daysUntil, formatDueDate } from "../lib/format";
+import { daysUntil, formatDueDate, toMonthKey } from "../lib/format";
 import type { Board, FilterCriteria, Task, Workspace } from "../lib/types";
 import { useWorkspace, useWorkspaceWriter } from "../lib/workspace-hooks";
 import { makeSubtask, matchesQuery, resolveLabels, setTaskCompleted } from "../lib/workspace-ops";
@@ -65,9 +69,11 @@ interface CardListViewProps {
   criteria: FilterCriteria;
   /** Present for a smart list; its edit and delete actions live in the toolbar. */
   smartListId?: string;
+  /** Offer the month calendar as a second view. */
+  calendar?: boolean;
 }
 
-function CardListView({ title, icon, criteria, smartListId }: CardListViewProps) {
+function CardListView({ title, icon, criteria, smartListId, calendar = false }: CardListViewProps) {
   const navigate = useNavigate();
   const { data: workspace, isPending } = useWorkspace();
   const write = useWorkspaceWriter();
@@ -77,7 +83,10 @@ function CardListView({ title, icon, criteria, smartListId }: CardListViewProps)
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [nesting, setNesting] = React.useState<{ board: Board; task: Task } | null>(null);
 
-  const openTaskId = useSearch({ strict: false }).task;
+  const search = useSearch({ strict: false });
+  const openTaskId = search.task;
+  const view = calendar && search.view === "calendar" ? "calendar" : "list";
+  const month = search.month ?? toMonthKey(new Date());
 
   const matches = React.useMemo(() => {
     if (!workspace) return [];
@@ -87,9 +96,7 @@ function CardListView({ title, icon, criteria, smartListId }: CardListViewProps)
     return [...found].sort(byDueDate);
   }, [workspace, criteria, query]);
 
-  const openMatch = openTaskId
-    ? (findAnywhere(workspace, openTaskId) ?? undefined)
-    : undefined;
+  const openMatch = openTaskId ? (findAnywhere(workspace, openTaskId) ?? undefined) : undefined;
 
   const boards = React.useMemo(() => {
     const grouped = new Map<string, { board: Board; cards: CardMatch[] }>();
@@ -101,16 +108,47 @@ function CardListView({ title, icon, criteria, smartListId }: CardListViewProps)
     return [...grouped.values()];
   }, [matches]);
 
+  // Search updates keep the rest of the URL state, so opening a card from the
+  // calendar does not drop you back into the list.
   const setOpenTask = React.useCallback(
     (taskId: string | undefined) => {
       void navigate({
         to: ".",
-        search: taskId ? { task: taskId } : {},
+        search: (previous) => ({ ...previous, task: taskId }),
         replace: taskId === undefined,
       });
     },
     [navigate],
   );
+
+  const setView = React.useCallback(
+    (next: string) => {
+      void navigate({
+        to: ".",
+        search: (previous) => ({
+          ...previous,
+          view: next === "calendar" ? ("calendar" as const) : undefined,
+        }),
+        replace: true,
+      });
+    },
+    [navigate],
+  );
+
+  const setMonth = React.useCallback(
+    (next: string) => {
+      void navigate({
+        to: ".",
+        search: (previous) => ({ ...previous, month: next }),
+        replace: true,
+      });
+    },
+    [navigate],
+  );
+
+  function toggleComplete(match: CardMatch, completed: boolean) {
+    write((current) => setTaskCompleted(current, match.board.id, match.task.id, completed));
+  }
 
   const labels = workspace?.labels ?? [];
 
@@ -118,11 +156,22 @@ function CardListView({ title, icon, criteria, smartListId }: CardListViewProps)
     <div className="relative h-full">
       <ScrollArea
         className="h-full"
+        scrollbars={view === "calendar" ? "both" : "vertical"}
         title={title}
         subtitle={`${matches.length} card${matches.length === 1 ? "" : "s"}`}
         leading={icon}
         actions={
           <>
+            {calendar ? (
+              <SegmentedControl value={view} onValueChange={setView} aria-label="View">
+                <SegmentedControlItem value="list" iconOnly aria-label="List view">
+                  <ListIcon />
+                </SegmentedControlItem>
+                <SegmentedControlItem value="calendar" iconOnly aria-label="Calendar view">
+                  <CalendarDays />
+                </SegmentedControlItem>
+              </SegmentedControl>
+            ) : null}
             <ToolbarSearchButton value={query} onChange={setQuery} />
             {smartListId ? (
               <DropdownMenu>
@@ -155,6 +204,17 @@ function CardListView({ title, icon, criteria, smartListId }: CardListViewProps)
             <RowSkeleton />
             <RowSkeleton />
           </div>
+        ) : view === "calendar" ? (
+          // The calendar is useful even when empty: it is where you look ahead.
+          <div className="px-4 pb-6">
+            <DueCalendar
+              month={month}
+              matches={matches}
+              onMonthChange={setMonth}
+              onOpenTask={setOpenTask}
+              onToggleComplete={toggleComplete}
+            />
+          </div>
         ) : matches.length === 0 ? (
           <EmptyState
             placement="viewport"
@@ -180,16 +240,7 @@ function CardListView({ title, icon, criteria, smartListId }: CardListViewProps)
                       <List.ItemIcon>
                         <Checkbox
                           checked={match.task.completed}
-                          onCheckedChange={(checked) =>
-                            write((current) =>
-                              setTaskCompleted(
-                                current,
-                                match.board.id,
-                                match.task.id,
-                                checked === true,
-                              ),
-                            )
-                          }
+                          onCheckedChange={(checked) => toggleComplete(match, checked === true)}
                           aria-label={`Mark ${match.task.title} complete`}
                         />
                       </List.ItemIcon>
@@ -227,8 +278,8 @@ function CardListView({ title, icon, criteria, smartListId }: CardListViewProps)
             </List.Root>
 
             <Text variant="small" color="tertiary" className="px-1 pt-3">
-              Cards are shown soonest first; open one to edit it, or check it off to move it to
-              its board&rsquo;s Done column.
+              Cards are shown soonest first; open one to edit it, or check it off to move it to its
+              board&rsquo;s Done column.
             </Text>
           </div>
         )}
@@ -325,6 +376,7 @@ export function FilterRouteView() {
       title={filter.name}
       icon={<Icon className="size-4 shrink-0 text-secondary" />}
       criteria={filter.criteria}
+      calendar={filter.id === "scheduled"}
     />
   );
 }
