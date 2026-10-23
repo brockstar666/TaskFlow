@@ -11,8 +11,13 @@
 //    (native menus → DOM menus) and "@tanstack/react-router" (memory → hash history).
 // 3. renderer/web/entry.ts installs a window.glazeAPI that talks HTTP to web/server.mjs.
 // A guard fails the build when the renderer starts using an SDK export that has not been
-// checked in a browser, so a desktop change can't silently break the web app.
-import { existsSync } from "node:fs";
+// checked in a browser, so a desktop change can't silently break the web app. The build also
+// emits what makes it installable: a manifest, Home Screen icons made from the Glaze app icon,
+// and the service worker with the exact list of files to keep offline.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -132,6 +137,104 @@ const glazeFrameworkCss = {
   },
 };
 
+const PACKAGE = JSON.parse(readFileSync(path.join(SOURCES, "package.json"), "utf-8"));
+const APP_NAME = PACKAGE.productName ?? "TaskFlow";
+// Glaze keeps the app icon here (1024px, opaque); the Home Screen icons follow it.
+const APP_ICON = path.join(SOURCES, "app-icon.png");
+const ICON_SIZES = [180, 192, 512];
+const SERVICE_WORKER = path.join(RENDERER_WEB, "service-worker.js");
+// Match the page background (--bg) so the status bar blends in, in either appearance.
+const THEME_COLORS = { light: "#ffffff", dark: "#000000" };
+
+/** Manifest, icons, iOS head tags and the generated service worker. */
+const installableApp = {
+  name: "taskflow-web:installable-app",
+  enforce: "post",
+  transformIndexHtml: {
+    order: "post",
+    handler: () => [
+      { tag: "meta", attrs: { name: "description", content: PACKAGE.description ?? "" }, injectTo: "head" },
+      { tag: "link", attrs: { rel: "manifest", href: "./manifest.webmanifest" }, injectTo: "head" },
+      { tag: "link", attrs: { rel: "icon", type: "image/png", sizes: "192x192", href: "./icons/icon-192.png" }, injectTo: "head" },
+      { tag: "link", attrs: { rel: "apple-touch-icon", href: "./icons/icon-180.png" }, injectTo: "head" },
+      { tag: "meta", attrs: { name: "apple-mobile-web-app-title", content: APP_NAME }, injectTo: "head" },
+      { tag: "meta", attrs: { name: "apple-mobile-web-app-capable", content: "yes" }, injectTo: "head" },
+      { tag: "meta", attrs: { name: "mobile-web-app-capable", content: "yes" }, injectTo: "head" },
+      { tag: "meta", attrs: { name: "apple-mobile-web-app-status-bar-style", content: "default" }, injectTo: "head" },
+      ...Object.entries(THEME_COLORS).map(([scheme, color]) => ({
+        tag: "meta",
+        attrs: { name: "theme-color", content: color, media: `(prefers-color-scheme: ${scheme})` },
+        injectTo: "head",
+      })),
+    ],
+  },
+  generateBundle(_options, bundle) {
+    // Files emitted here don't show up in `bundle` until later, so track them for the precache.
+    const emitted = new Map();
+    const emit = (fileName, source) => {
+      this.emitFile({ type: "asset", fileName, source });
+      emitted.set(fileName, source);
+    };
+
+    if (!existsSync(APP_ICON)) this.error(`[web] ${APP_ICON} is missing; open TaskFlow in Glaze once, then rebuild.`);
+    const scratch = mkdtempSync(path.join(os.tmpdir(), "taskflow-icons-"));
+    try {
+      for (const size of ICON_SIZES) {
+        const out = path.join(scratch, `icon-${size}.png`);
+        execFileSync("sips", ["-s", "format", "png", "-z", String(size), String(size), APP_ICON, "--out", out], {
+          stdio: "ignore",
+        });
+        emit(`icons/icon-${size}.png`, readFileSync(out));
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+
+    emit(
+      "manifest.webmanifest",
+      `${JSON.stringify(
+        {
+          id: "./",
+          name: APP_NAME,
+          short_name: APP_NAME,
+          description: PACKAGE.description ?? "",
+          start_url: "./",
+          scope: "./",
+          display: "standalone",
+          background_color: THEME_COLORS.light,
+          theme_color: THEME_COLORS.light,
+          icons: [192, 512].map((size) => ({
+            src: `icons/icon-${size}.png`,
+            sizes: `${size}x${size}`,
+            type: "image/png",
+          })),
+        },
+        null,
+        2,
+      )}\n`,
+    );
+
+    // Everything the app needs offline. The page itself is cached under "./" so navigations
+    // to the app's root fall back to it; the version changes whenever any file does.
+    if (!bundle["index.html"]) this.error("[web] index.html was not in the bundle when the service worker was built.");
+    const sources = new Map(emitted);
+    for (const [name, output] of Object.entries(bundle)) {
+      sources.set(name, output.type === "chunk" ? output.code : output.source);
+    }
+    const files = [...sources.keys()].sort();
+    const version = createHash("sha256");
+    for (const name of files) version.update(name).update(sources.get(name));
+    const precache = files.map((name) => (name === "index.html" ? "./" : name));
+    this.emitFile({
+      type: "asset",
+      fileName: "sw.js",
+      source: readFileSync(SERVICE_WORKER, "utf-8")
+        .replace("__TASKFLOW_VERSION__", version.digest("hex").slice(0, 16))
+        .replace('"__TASKFLOW_PRECACHE__"', JSON.stringify(JSON.stringify(precache))),
+    });
+  },
+};
+
 /** components.css loads Inter from glaze-core://fonts/; bundle the font files instead. */
 const glazeSdkFonts = {
   name: "taskflow-web:sdk-fonts",
@@ -159,9 +262,10 @@ export default defineConfig({
       exclude: [/[/\\]node_modules[/\\]/, /[/\\]\.sdk[/\\]/],
     }),
     tailwindcss(),
+    installableApp,
   ],
   define: {
-    __APP_DISPLAY_NAME__: JSON.stringify("TaskFlow"),
+    __APP_DISPLAY_NAME__: JSON.stringify(APP_NAME),
   },
   resolve: {
     alias: [

@@ -45,6 +45,14 @@ html.is-browser .left-\[90px\].w-9 {
   left: 0.5rem;
 }
 
+/* Full-screen on iPhone (viewport-fit=cover): keep the app clear of the notch, rounded
+   corners and home indicator. Elsewhere the insets are 0. */
+html.is-browser #root {
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+
 /* A long press on a card opens its context menu, not iOS's link/selection callout. */
 html.is-browser [draggable="true"] {
   -webkit-touch-callout: none;
@@ -103,4 +111,23 @@ html.is-browser [draggable="true"] {
 .glaze-web-date-popover-actions button:focus-visible {
   outline: 2px solid var(--color-ring);
   outline-offset: 1px;
+}
+
+/* ── Offline banner (pwa.ts) ───────────────────────────────────────────────────────────── */
+
+.taskflow-offline-banner {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom) + 0.75rem);
+  z-index: 900;
+  max-width: calc(100vw - 2rem);
+  padding: 0.5rem 0.875rem;
+  border-radius: 9999px;
+  background-color: var(--color-surface-popover);
+  box-shadow: var(--shadow-panel);
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  text-align: center;
+  transform: translateX(-50%);
+  pointer-events: none;
 }

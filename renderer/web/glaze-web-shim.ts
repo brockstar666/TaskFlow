@@ -64,6 +64,18 @@ function requireString(payload: unknown, key: string): string {
 
 // ── Workspace document ───────────────────────────────────────────────────────────────────
 
+/** Fired after each board load: did it come from the Mac, or from the offline copy? */
+export const CONNECTION_EVENT = "taskflow:connection";
+export interface ConnectionDetail {
+  offline: boolean;
+}
+
+function announceConnection(offline: boolean) {
+  window.dispatchEvent(
+    new CustomEvent<ConnectionDetail>(CONNECTION_EVENT, { detail: { offline } }),
+  );
+}
+
 // The server refuses a save unless it names the version it was built on (see server.mjs).
 let workspaceVersion: string | null = null;
 let saveQueue: Promise<unknown> = Promise.resolve();
@@ -71,7 +83,15 @@ let saveQueue: Promise<unknown> = Promise.resolve();
 async function loadWorkspace(): Promise<unknown> {
   // Wait out pending saves so a reload can never hand back an older version than one we wrote.
   await saveQueue.catch(() => undefined);
-  const response = await request("workspace", { cache: "no-store" });
+  let response: Response;
+  try {
+    response = await request("workspace", { cache: "no-store" });
+  } catch (error) {
+    announceConnection(true);
+    throw error;
+  }
+  // The service worker marks the last saved copy it serves when the Mac can't be reached.
+  announceConnection(response.headers.get("x-taskflow-offline") === "1");
   workspaceVersion = response.headers.get("etag");
   return await response.json();
 }

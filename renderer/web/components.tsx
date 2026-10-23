@@ -2,9 +2,10 @@
  * Browser build only: stands in for "@glaze/core/components" (see web/vite.config.mjs).
  *
  * Everything is the SDK's own export except the native-menu families — DropdownMenu,
- * ContextMenu and Select. In Glaze their items are markers that render nothing and become a
- * native macOS menu; a browser has no such menu, so here the same JSX API renders the SDK's
- * DOM-drawn Custom* menus instead. Call sites stay untouched.
+ * ContextMenu and Select — and SplitView. In Glaze menu items are markers that render nothing
+ * and become a native macOS menu; a browser has no such menu, so here the same JSX API renders
+ * the SDK's DOM-drawn Custom* menus instead. SplitView gains a sidebar toggle and starts with
+ * the sidebar collapsed on phone-sized screens. Call sites stay untouched.
  *
  * Native item `onSelect` fires after the menu has closed, so actions that open a dialog
  * do not fight the menu for focus; the adapters keep that order by deferring it a tick.
@@ -43,6 +44,8 @@ import {
 } from "lucide-react";
 
 import * as Sdk from "@glaze/core/components";
+
+import { NAVIGATED_EVENT } from "./router";
 
 export * from "@glaze/core/components";
 
@@ -515,3 +518,63 @@ export function SelectLabel({ children }: React.ComponentProps<typeof Sdk.Select
 export function SelectSeparator() {
   return <Sdk.CustomSelectSeparator />;
 }
+
+// ── SplitView ────────────────────────────────────────────────────────────────────────────
+
+/** Below this width the sidebar would squeeze the board to a sliver, so it starts tucked away. */
+const NARROW_SCREEN = "(max-width: 700px)";
+
+function subscribeToNarrowScreen(onChange: () => void) {
+  const query = window.matchMedia(NARROW_SCREEN);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+function isNarrowScreen() {
+  return window.matchMedia(NARROW_SCREEN).matches;
+}
+
+/**
+ * The desktop window is always wide enough for the sidebar and has no toggle for it. In a
+ * browser the sidebar gets the SDK's pinned toggle, and on a phone it starts collapsed and
+ * collapses again after each navigation, i.e. once a board or card has been picked.
+ */
+function WebSplitView({
+  sidebarCollapsed,
+  defaultSidebarCollapsed,
+  onSidebarCollapsedChange,
+  children,
+  ...props
+}: React.ComponentProps<typeof Sdk.SplitView>) {
+  const narrow = React.useSyncExternalStore(subscribeToNarrowScreen, isNarrowScreen);
+  const controlled = sidebarCollapsed !== undefined;
+  const [collapsed, setCollapsed] = React.useState(
+    () => defaultSidebarCollapsed ?? isNarrowScreen(),
+  );
+
+  React.useEffect(() => {
+    if (controlled || !narrow) return;
+    const collapse = () => setCollapsed(true);
+    window.addEventListener(NAVIGATED_EVENT, collapse);
+    return () => window.removeEventListener(NAVIGATED_EVENT, collapse);
+  }, [controlled, narrow]);
+
+  return (
+    <Sdk.SplitView
+      {...props}
+      sidebarCollapsed={controlled ? sidebarCollapsed : collapsed}
+      onSidebarCollapsedChange={(next) => {
+        if (!controlled) setCollapsed(next);
+        onSidebarCollapsedChange?.(next);
+      }}
+    >
+      {children}
+      {props.sidebar !== undefined ? <Sdk.SplitView.SidebarToggle /> : null}
+    </Sdk.SplitView>
+  );
+}
+
+export const SplitView = Object.assign(WebSplitView, {
+  SidebarToggle: Sdk.SplitView.SidebarToggle,
+  InspectorToggle: Sdk.SplitView.InspectorToggle,
+});
