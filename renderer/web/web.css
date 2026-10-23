@@ -1,0 +1,106 @@
+/*
+ * Browser build only: stand-ins for what the Glaze web view draws natively.
+ * Everything is scoped to html.is-browser, which glaze-web-shim.ts sets, so none of it can
+ * reach the desktop window even if this file were ever loaded there.
+ */
+
+/* The desktop window is translucent over macOS vibrancy; a browser page needs a solid base
+   under the same translucent body gradient. */
+html.is-browser {
+  color-scheme: light dark;
+  background-color: var(--bg);
+}
+
+/* .bg-glass is the native glass material and paints nothing outside WebKit-on-macOS. */
+html.is-browser .bg-glass,
+html.is-browser .bg-glass-toast {
+  background-color: var(--color-surface-popover);
+}
+
+html.is-browser [data-radix-menu-content].bg-glass,
+html.is-browser .bg-glass-toast {
+  box-shadow: var(--shadow-panel);
+}
+
+html.is-browser .bg-glass-toast {
+  border-radius: var(--radius-popover);
+}
+
+/* Dialogs add a 52px strip that drags the native window; in a page it only eats taps. */
+html.is-browser [data-slot="dialog-drag-strip"] {
+  display: none;
+}
+
+/* Toolbars leave room for the macOS traffic lights (80px) and the pinned sidebar toggle
+   that sits past them; a page has neither, so pull both in to the normal 8px gutter. */
+html.is-browser .pl-\[80px\] {
+  padding-left: 0.5rem;
+}
+
+html.is-browser .pl-\[124px\] {
+  padding-left: calc(0.5rem + 2.25rem + 0.5rem);
+}
+
+html.is-browser .left-\[90px\].w-9 {
+  left: 0.5rem;
+}
+
+/* A long press on a card opens its context menu, not iOS's link/selection callout. */
+html.is-browser [draggable="true"] {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* ── Date picker popover (glaze-web-shim.ts) ───────────────────────────────────────────── */
+
+.glaze-web-date-popover {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.75rem;
+  border-radius: var(--radius-popover);
+  background-color: var(--color-surface-popover);
+  box-shadow: var(--shadow-panel);
+  color: var(--color-text-primary);
+  font: inherit;
+}
+
+.glaze-web-date-popover input {
+  min-width: 12rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--color-border-field);
+  border-radius: 0.375rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.glaze-web-date-popover-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.glaze-web-date-popover-actions button {
+  padding: 0.25rem 0.75rem;
+  border: none;
+  border-radius: 0.375rem;
+  background-color: var(--color-surface-control);
+  color: inherit;
+  font: inherit;
+  cursor: default;
+}
+
+.glaze-web-date-popover-actions button[data-primary] {
+  background-color: var(--color-accent);
+  color: var(--color-accent-contrast);
+}
+
+.glaze-web-date-popover input:focus-visible,
+.glaze-web-date-popover-actions button:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 1px;
+}

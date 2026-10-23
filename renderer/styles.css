@@ -8,3 +8,5 @@
 @source "./**/*.{ts,tsx}";
 @source not "./preload.ts";
 @source not "./dev/**/*";
+/* Browser-only (PWA) build code; web/vite.config.mjs drops this line so that build still scans it */
+@source not "./web/**/*";

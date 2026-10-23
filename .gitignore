@@ -17,6 +17,10 @@ Thumbs.db
 # Glaze agent temporary files
 tmp/*
 
+# Browser (PWA) build output and cache — rebuilt by `sh web/run.sh build`
+web/dist/
+web/.vite-cache/
+
 # Glaze-managed external-agent resources
 .claude/rules/
 .cursor/rules/
