@@ -71,6 +71,8 @@ export interface TaskComment {
   id: string;
   body: string;
   createdAt: string;
+  /** When the body was last changed after posting, or null if it never was. */
+  editedAt: string | null;
 }
 
 export interface Task {

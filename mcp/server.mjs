@@ -217,6 +217,7 @@ function cardDetail(workspace, board, column, task) {
       id: comment.id,
       body: comment.body,
       createdAt: comment.createdAt,
+      editedAt: comment.editedAt ?? null,
     })),
     attachments: (task.attachments ?? []).map((attachment) => ({
       id: attachment.id,
@@ -1201,7 +1202,7 @@ server.registerTool(
       if (trimmed.length === 0) throw new ToolError("A comment needs a body.");
 
       task.comments ??= [];
-      task.comments.push({ id: randomUUID(), body: trimmed, createdAt: nowIso() });
+      task.comments.push({ id: randomUUID(), body: trimmed, createdAt: nowIso(), editedAt: null });
       task.updatedAt = nowIso();
 
       return text(`Added a comment to "${task.title}"`);

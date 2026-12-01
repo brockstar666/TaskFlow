@@ -111,6 +111,8 @@ export interface TaskComment {
   id: string;
   body: string;
   createdAt: string;
+  /** When the body was last changed after posting, or null if it never was. */
+  editedAt: string | null;
 }
 
 export interface Task {
@@ -372,6 +374,7 @@ function normalizeComment(input: unknown): TaskComment | null {
     id: asString(record.id, randomUUID()),
     body,
     createdAt: asString(record.createdAt, new Date().toISOString()),
+    editedAt: asIsoOrNull(record.editedAt),
   };
 }
 

@@ -6,6 +6,7 @@ import {
   ListTree,
   MoreHorizontal,
   Paperclip,
+  Pencil,
   Plus,
   Tag,
   Trash2,
@@ -53,7 +54,15 @@ import { hasFilePayload } from "../lib/drag";
 import { formatBytes, formatDueDate, formatTimestamp } from "../lib/format";
 import { errorMessage } from "../lib/ipc";
 import { LABEL_MENU_COLOR } from "../lib/labels";
-import type { Attachment, Board, BoardColumn, Label, Priority, Task } from "../lib/types";
+import type {
+  Attachment,
+  Board,
+  BoardColumn,
+  Label,
+  Priority,
+  Task,
+  TaskComment,
+} from "../lib/types";
 import {
   clearTaskAttachments,
   importAttachments,
@@ -76,6 +85,7 @@ import {
   mapTask,
   moveTask,
   nextLabelColor,
+  nowIso,
   promoteSubtask,
   removeTask,
   resolveLabels,
@@ -116,6 +126,8 @@ export function TaskDetailDialog({
   const [creatingLabel, setCreatingLabel] = React.useState(false);
   const [newLabelDraft, setNewLabelDraft] = React.useState("");
   const [commentDraft, setCommentDraft] = React.useState("");
+  const [editingCommentId, setEditingCommentId] = React.useState<string | null>(null);
+  const [commentEditDraft, setCommentEditDraft] = React.useState("");
   const [dropActive, setDropActive] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
@@ -269,6 +281,34 @@ export function TaskDetailDialog({
     setCommentDraft("");
   }
 
+  function startEditingComment(comment: TaskComment) {
+    setEditingCommentId(comment.id);
+    setCommentEditDraft(comment.body);
+  }
+
+  function cancelEditingComment() {
+    setEditingCommentId(null);
+    setCommentEditDraft("");
+  }
+
+  function saveEditedComment() {
+    const commentId = editingCommentId;
+    const body = commentEditDraft.trim();
+    if (commentId === null || body.length === 0) return;
+    const original = task.comments.find((entry) => entry.id === commentId);
+    // Saving unchanged text just closes the editor, so it never gets an "edited" mark.
+    if (original && original.body !== body) {
+      const editedAt = nowIso();
+      patchTask((current) => ({
+        ...current,
+        comments: current.comments.map((entry) =>
+          entry.id === commentId ? { ...entry, body, editedAt } : entry,
+        ),
+      }));
+    }
+    cancelEditingComment();
+  }
+
   async function deleteTask() {
     await Promise.all(
       collectGroupIds(board, task.id).map((id) => clearTaskAttachments(id).catch(() => undefined)),
@@ -289,7 +329,16 @@ export function TaskDetailDialog({
         if (!next) onClose();
       }}
     >
-      <DialogContent size="xl" showCloseButton>
+      <DialogContent
+        size="xl"
+        showCloseButton
+        onEscapeKeyDown={(event) => {
+          // Esc while editing a comment cancels the edit instead of closing the card.
+          if (editingCommentId === null) return;
+          event.preventDefault();
+          cancelEditingComment();
+        }}
+      >
         <DialogHeader>
           {/* The visible title is the editable input below; keep an accessible name here. */}
           <DialogTitle variant="regular" className="sr-only">
@@ -833,34 +882,104 @@ export function TaskDetailDialog({
               </Text>
             ) : (
               <div className="flex flex-col gap-2">
-                {task.comments.map((comment) => (
-                  <div
-                    key={comment.id}
-                    className="group flex flex-col gap-1 rounded-card bg-control-subtle px-3 py-2"
-                  >
-                    <div className="flex items-center gap-2">
-                      <Text variant="small" color="tertiary">
-                        {formatTimestamp(comment.createdAt)}
-                      </Text>
-                      <Button
-                        iconOnly
-                        variant="transparent"
-                        size="small"
-                        aria-label="Delete comment"
-                        className="ml-auto opacity-0 group-hover:opacity-100"
-                        onClick={() =>
-                          patchTask((current) => ({
-                            ...current,
-                            comments: current.comments.filter((entry) => entry.id !== comment.id),
-                          }))
-                        }
-                      >
-                        <Trash2 />
-                      </Button>
+                {task.comments.map((comment) => {
+                  const editing = comment.id === editingCommentId;
+                  return (
+                    <div
+                      key={comment.id}
+                      className="group flex flex-col gap-1 rounded-card bg-control-subtle px-3 py-2"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Text variant="small" color="tertiary">
+                          {formatTimestamp(comment.createdAt)}
+                        </Text>
+                        {comment.editedAt ? (
+                          <Text
+                            variant="small"
+                            color="quaternary"
+                            title={`Edited ${formatTimestamp(comment.editedAt)}`}
+                          >
+                            · edited
+                          </Text>
+                        ) : null}
+                        {/* Revealed on hover, on keyboard focus, and always on touch screens;
+                            hidden (but still holding the row's height) while editing. */}
+                        <div
+                          className={cn(
+                            "ml-auto flex items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100",
+                            editing && "invisible",
+                          )}
+                        >
+                          <Button
+                            iconOnly
+                            variant="transparent"
+                            size="small"
+                            aria-label="Edit comment"
+                            onClick={() => startEditingComment(comment)}
+                          >
+                            <Pencil />
+                          </Button>
+                          <Button
+                            iconOnly
+                            variant="transparent"
+                            size="small"
+                            aria-label="Delete comment"
+                            onClick={() =>
+                              patchTask((current) => ({
+                                ...current,
+                                comments: current.comments.filter(
+                                  (entry) => entry.id !== comment.id,
+                                ),
+                              }))
+                            }
+                          >
+                            <Trash2 />
+                          </Button>
+                        </div>
+                      </div>
+                      {editing ? (
+                        <div className="flex flex-col gap-2">
+                          <Textarea
+                            autoFocus
+                            aria-label="Edit comment"
+                            className="max-h-72"
+                            value={commentEditDraft}
+                            onChange={(event) => setCommentEditDraft(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (
+                                event.key !== "Enter" ||
+                                !(event.metaKey || event.ctrlKey) ||
+                                event.nativeEvent.isComposing
+                              ) {
+                                return;
+                              }
+                              event.preventDefault();
+                              event.stopPropagation();
+                              saveEditedComment();
+                            }}
+                          />
+                          <div className="flex items-center justify-end gap-2">
+                            <Text variant="small" color="quaternary">
+                              ⌘↩ to save · Esc to cancel
+                            </Text>
+                            <Button size="small" variant="muted" onClick={cancelEditingComment}>
+                              Cancel
+                            </Button>
+                            <Button
+                              size="small"
+                              disabled={commentEditDraft.trim().length === 0}
+                              onClick={saveEditedComment}
+                            >
+                              Save
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <Markdown>{comment.body}</Markdown>
+                      )}
                     </div>
-                    <Markdown>{comment.body}</Markdown>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 

@@ -63,7 +63,7 @@ export function createTask(title: string, parentId: string | null = null): Task 
 }
 
 export function createComment(body: string): TaskComment {
-  return { id: createId(), body, createdAt: nowIso() };
+  return { id: createId(), body, createdAt: nowIso(), editedAt: null };
 }
 
 export function findBoard(workspace: Workspace, boardId: string): Board | undefined {
